@@ -8,7 +8,14 @@
         {
           "glass" : false,
           "image-name" : "bubble.png",
-          "name" : "bubble"
+          "name" : "bubble",
+          "position" : {
+            "scale" : 0.88,
+            "translation-in-points" : [
+              4,
+              -4
+            ]
+          }
         },
         {
           "glass" : false,
