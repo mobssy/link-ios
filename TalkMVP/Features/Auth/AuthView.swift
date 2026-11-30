@@ -57,11 +57,12 @@ struct AuthView<Footer: View>: View {
                         // 로고 영역
                         VStack(spacing: 16) {
                             // The app icon's glass bubble without its background, so it sits on the
-                            // screen itself; the asset has a light and a dark rendering.
+                            // screen itself; the asset has a light and a dark rendering. Sized like
+                            // the bubble in the app icon, which is drawn at 88% of its tile.
                             Image("LoginBubble")
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: isShortScreen ? 56 : 80, height: isShortScreen ? 56 : 80)
+                                .frame(width: isShortScreen ? 50 : 70, height: isShortScreen ? 50 : 70)
                                 .accessibilityHidden(true)
 
                             Text(appTitle)
