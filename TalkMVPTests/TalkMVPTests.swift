@@ -3164,7 +3164,7 @@ struct FriendshipRepositoryTests {
         let friendship = try #require(try repository.friendship(ownedBy: "me", friendId: "a"))
 
         try repository.setStatus(.blocked, of: friendship)
-        try repository.setFavorite(true, of: friendship)
+        #expect(try repository.setFavorite(true, of: friendship) == .changed)
         try repository.setNotificationsEnabled(false, of: friendship)
         let reloaded = try #require(try repository.friendships(ownedBy: "me", friendId: "a").first)
         #expect(reloaded.status == .blocked && reloaded.isFavorite && !reloaded.notificationsEnabled)
@@ -3907,5 +3907,113 @@ struct ChatDraftHandoffTests {
 
         #expect(handoff.takeDraft(for: first) == nil)
         #expect(handoff.takeDraft(for: second) == "Second")
+    }
+}
+
+@MainActor
+@Suite("Pinned chats and favorite friends")
+struct PinsAndFavoritesTests {
+    private func makeContext() throws -> ModelContext {
+        let container = try ModelContainer(
+            for: Message.self, ChatRoom.self, User.self, Friendship.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        return ModelContext(container)
+    }
+
+    private func room(_ name: String, minutesAgo: Double, in context: ModelContext) -> ChatRoom {
+        let room = ChatRoom(name: name)
+        room.timestamp = Date(timeIntervalSince1970: 1_000_000 - minutesAgo * 60)
+        context.insert(room)
+        return room
+    }
+
+    @Test("Pinned chats come first in the order they were pinned, the rest by their last message")
+    func pinnedChatsComeFirst() async throws {
+        let context = try makeContext()
+        let repo = LocalChatRoomRepository(modelContext: context)
+        let newest = room("Newest", minutesAgo: 1, in: context)
+        let older = room("Older", minutesAgo: 5, in: context)
+        let oldest = room("Oldest", minutesAgo: 60, in: context)
+        let quiet = room("Quiet", minutesAgo: 120, in: context)
+        #expect(try await repo.setPinned(true, of: oldest) == .changed)
+        #expect(try await repo.setPinned(true, of: quiet) == .changed)
+
+        let order = ChatListOrder.sorted([newest, older, oldest, quiet]).map(\.name)
+        #expect(order == ["Oldest", "Quiet", "Newest", "Older"])
+    }
+
+    @Test("A fourth pin is refused and changes nothing")
+    func fourthPinIsRefused() async throws {
+        let context = try makeContext()
+        let repo = LocalChatRoomRepository(modelContext: context)
+        let rooms = (0..<4).map { room("Room \($0)", minutesAgo: Double($0), in: context) }
+        for pinned in rooms.prefix(3) {
+            #expect(try await repo.setPinned(true, of: pinned) == .changed)
+        }
+
+        #expect(try await repo.setPinned(true, of: rooms[3]) == .limitReached)
+        #expect(!rooms[3].isPinned)
+        #expect(rooms.filter(\.isPinned).count == PinLimits.chats)
+    }
+
+    @Test("Unpinning frees a place, and pinning a pinned chat keeps its place")
+    func unpinFreesAPlace() async throws {
+        let context = try makeContext()
+        let repo = LocalChatRoomRepository(modelContext: context)
+        let rooms = (0..<4).map { room("Room \($0)", minutesAgo: Double($0), in: context) }
+        for pinned in rooms.prefix(3) { _ = try await repo.setPinned(true, of: pinned) }
+        let firstPinnedAt = rooms[0].pinnedAt
+
+        #expect(try await repo.setPinned(true, of: rooms[0]) == .changed)
+        #expect(rooms[0].pinnedAt == firstPinnedAt)
+        #expect(try await repo.setPinned(false, of: rooms[1]) == .changed)
+        #expect(!rooms[1].isPinned)
+        #expect(try await repo.setPinned(true, of: rooms[3]) == .changed)
+    }
+
+    private func friend(_ name: String, owner: String, favorite: Bool = false, in context: ModelContext) -> Friendship {
+        let friendship = Friendship(userId: owner, friendId: UUID().uuidString, friendName: name, friendEmail: "\(name)@example.com", status: .accepted)
+        friendship.isFavorite = favorite
+        context.insert(friendship)
+        return friendship
+    }
+
+    @Test("A fourth favorite is refused; removing one always works")
+    func fourthFavoriteIsRefused() throws {
+        let context = try makeContext()
+        let repo = LocalFriendshipRepository(modelContext: context)
+        let friends = (0..<4).map { friend("F\($0)", owner: "me", in: context) }
+        for favorite in friends.prefix(3) {
+            #expect(try repo.setFavorite(true, of: favorite) == .changed)
+        }
+
+        #expect(try repo.setFavorite(true, of: friends[3]) == .limitReached)
+        #expect(!friends[3].isFavorite)
+        #expect(try repo.setFavorite(false, of: friends[0]) == .changed)
+        #expect(try repo.setFavorite(true, of: friends[3]) == .changed)
+    }
+
+    @Test("Only the owner's own favorites count toward the limit")
+    func limitIsPerOwner() throws {
+        let context = try makeContext()
+        let repo = LocalFriendshipRepository(modelContext: context)
+        for i in 0..<3 { _ = friend("Theirs \(i)", owner: "someone else", favorite: true, in: context) }
+        let mine = friend("Mine", owner: "me", in: context)
+
+        #expect(try repo.setFavorite(true, of: mine) == .changed)
+    }
+
+    @Test("Favorites made before the limit stay, but no new one is added past it")
+    func olderFavoritesStay() throws {
+        let context = try makeContext()
+        let repo = LocalFriendshipRepository(modelContext: context)
+        let old = (0..<5).map { friend("Old \($0)", owner: "me", favorite: true, in: context) }
+        let new = friend("New", owner: "me", in: context)
+
+        #expect(old.allSatisfy { $0.isFavorite })
+        #expect(try repo.setFavorite(true, of: new) == .limitReached)
+        #expect(try repo.setFavorite(false, of: old[0]) == .changed)
+        #expect(try repo.setFavorite(true, of: new) == .limitReached, "still four favorites")
     }
 }

@@ -48,7 +48,10 @@ protocol FriendshipRepositoryProtocol {
     func addFriendships(_ friendships: [Friendship]) throws
 
     func setStatus(_ status: FriendshipStatus, of friendship: Friendship) throws
-    func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws
+    /// Adds the friend to the owner's favorites, or removes them. Adding beyond
+    /// `PinLimits.favoriteFriends` is refused and changes nothing; favorites made before the
+    /// limit existed stay until removed.
+    func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws -> LimitedChange
     func setNotificationsEnabled(_ isEnabled: Bool, of friendship: Friendship) throws
     func delete(_ friendships: [Friendship]) throws
 }
@@ -125,9 +128,18 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
         try save("change a friendship's status")
     }
 
-    func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws {
+    func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws -> LimitedChange {
+        guard isFavorite != friendship.isFavorite else { return .changed }
+        if isFavorite {
+            let owner = friendship.ownerUserId
+            let favorites = try modelContext.fetchCount(FetchDescriptor<Friendship>(
+                predicate: #Predicate { $0.ownerUserId == owner && $0.isFavorite }
+            ))
+            guard favorites < PinLimits.favoriteFriends else { return .limitReached }
+        }
         friendship.isFavorite = isFavorite
         try save("change a favorite")
+        return .changed
     }
 
     func setNotificationsEnabled(_ isEnabled: Bool, of friendship: Friendship) throws {

@@ -83,6 +83,7 @@ struct FriendRow: View {
     let onDataChanged: () -> Void
     @Environment(\.modelContext) private var modelContext
     @Environment(LanguageManager.self) private var languageManager
+    @State private var showingFavoriteLimit = false
 
     /// Selects the friend in the Friends list, which opens their profile.
     var body: some View {
@@ -135,6 +136,14 @@ struct FriendRow: View {
             }
             .tint(friendship.notificationsEnabled ? .gray : .blue)
         }
+        .alert(
+            languageManager.string(LocalizedStringResource("You can add up to 3 favorites", comment: "Alert title when the user tries to add a fourth favorite friend.")),
+            isPresented: $showingFavoriteLimit
+        ) {
+            Button(languageManager.string("OK"), role: .cancel) {}
+        } message: {
+            Text(languageManager.string(LocalizedStringResource("Remove another favorite first.", comment: "Alert message: a favorite has to be removed before another can be added.")))
+        }
     }
 
     private var friendships: FriendshipRepositoryProtocol {
@@ -142,7 +151,9 @@ struct FriendRow: View {
     }
 
     private func toggleFavorite() {
-        try? friendships.setFavorite(!friendship.isFavorite, of: friendship)
+        if (try? friendships.setFavorite(!friendship.isFavorite, of: friendship)) == .limitReached {
+            showingFavoriteLimit = true
+        }
         onDataChanged()
     }
 

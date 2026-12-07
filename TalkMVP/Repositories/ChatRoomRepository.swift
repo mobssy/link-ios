@@ -35,6 +35,10 @@ protocol ChatRoomRepositoryProtocol {
 
     /// Delete a chat room together with every message in it
     func deleteChatRoom(_ chatRoom: ChatRoom) async throws
+
+    /// Pins the chat to the top of the list, or unpins it. Pinning beyond `PinLimits.chats`
+    /// is refused and changes nothing; pinning a pinned chat keeps its place.
+    func setPinned(_ pinned: Bool, of chatRoom: ChatRoom) async throws -> LimitedChange
 }
 
 /// SwiftData implementation of ChatRoomRepository
@@ -129,6 +133,22 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
         room.otherUserEmail = email
         try await saveChatRoom(room)
         return room
+    }
+
+    func setPinned(_ pinned: Bool, of chatRoom: ChatRoom) async throws -> LimitedChange {
+        guard pinned != chatRoom.isPinned else { return .changed }
+        if pinned {
+            let pinnedCount = try modelContext.fetchCount(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.pinnedAt != nil }))
+            guard pinnedCount < PinLimits.chats else { return .limitReached }
+        }
+        chatRoom.pinnedAt = pinned ? Date() : nil
+        do {
+            try modelContext.save()
+        } catch {
+            roomRepoLogger.error("Failed to pin chat room: \(error.localizedDescription, privacy: .public)")
+            throw RepositoryError.saveFailed(error)
+        }
+        return .changed
     }
 
     func deleteChatRoom(_ chatRoom: ChatRoom) async throws {

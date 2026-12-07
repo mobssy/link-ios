@@ -27,6 +27,10 @@ class ChatRoom {
     // MARK: - 알림 설정
     var notificationsEnabled: Bool = true  // 채팅방 알림 활성화 여부
 
+    /// When the chat was pinned to the top of the list; nil when it isn't pinned.
+    var pinnedAt: Date?
+    var isPinned: Bool { pinnedAt != nil }
+
     // MARK: - 사라지는 메시지 설정
     var disappearingDuration: Int = 0  // 0=off, 60=1분, 3600=1시간, 86400=1일
 

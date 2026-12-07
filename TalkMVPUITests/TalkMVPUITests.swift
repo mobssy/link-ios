@@ -340,6 +340,45 @@ final class TalkMVPUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Profile information is unavailable"].exists)
     }
 
+    /// Pins a chat by swiping its row to the right, tapping Pin when the swipe only reveals it.
+    private func pin(_ chat: String) {
+        let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", chat)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the list has \(chat)")
+        row.swipeRight()
+        let pinButton = app.buttons["Pin"].firstMatch
+        if pinButton.waitForExistence(timeout: 2) && pinButton.isHittable { pinButton.tap() }
+        sleep(2)
+    }
+
+    /// How far down the chat list a chat's name sits.
+    private func rowTop(_ chat: String) -> CGFloat {
+        app.cells.staticTexts[chat].firstMatch.frame.minY
+    }
+
+    @MainActor
+    func testPinnedChatsStayOnTopUpToThree() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        signInWithTestMode()
+        tab("Chats").tap()
+
+        // The oldest chats first, so pinning visibly moves them up.
+        pin("Family Trip")
+        pin("Work Colleagues")
+        pin("김민지")
+        XCTAssertTrue(app.images["Pinned"].firstMatch.waitForExistence(timeout: 5), "pinned rows are marked")
+        XCTAssertLessThan(rowTop("Family Trip"), rowTop("Work Colleagues"), "pinned chats keep the order they were pinned in")
+        XCTAssertLessThan(rowTop("Work Colleagues"), rowTop("김민지"))
+        XCTAssertLessThan(rowTop("김민지"), rowTop("Study Group"), "the newest unpinned chat comes after them")
+
+        // A fourth pin is refused with a note, and the list stays as it was.
+        pin("Study Group")
+        let limit = app.alerts["You can pin up to 3 chats"]
+        XCTAssertTrue(limit.waitForExistence(timeout: 5), "the limit is explained")
+        limit.buttons["OK"].tap()
+        XCTAssertLessThan(rowTop("김민지"), rowTop("Study Group"), "Study Group stays unpinned")
+    }
+
     @MainActor
     func testOpenChatOnAPhoneHasNoTabBar() throws {
         // As in Messages: on a phone an open conversation has the screen to itself, so its

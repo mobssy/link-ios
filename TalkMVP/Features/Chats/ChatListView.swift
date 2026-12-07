@@ -40,6 +40,7 @@ struct ChatListView: View {
     /// The open conversation. Kept as an id so a room deleted while open simply resolves
     /// to nothing instead of leaving a dangling model in the detail column.
     @State private var selectedRoomID: UUID?
+    @State private var showingPinLimit = false
     @State private var chatService: ChatService
 
     // Shared in-memory context used only during init — replaced by the environment's
@@ -58,8 +59,9 @@ struct ChatListView: View {
     }
 
     var filteredChatRooms: [ChatRoom] {
-        guard !searchText.isEmpty else { return chatRooms }
-        return chatRooms.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        let rooms = ChatListOrder.sorted(chatRooms)
+        guard !searchText.isEmpty else { return rooms }
+        return rooms.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
     }
 
     private var selectedRoom: ChatRoom? {
@@ -77,6 +79,21 @@ struct ChatListView: View {
                 ForEach(filteredChatRooms, id: \.id) { room in
                     NavigationLink(value: room.id) {
                         ChatRoomRow(room: room)
+                    }
+                    // A swipe to the right pins or unpins; the menu offers the same, for
+                    // VoiceOver and for anyone who doesn't swipe.
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            togglePin(room)
+                        } label: {
+                            Label(pinTitle(for: room), systemImage: room.isPinned ? "pin.slash.fill" : "pin.fill")
+                        }
+                        .tint(.appPrimaryStrong)
+                    }
+                    .contextMenu {
+                        Button(pinTitle(for: room), systemImage: room.isPinned ? "pin.slash" : "pin") {
+                            togglePin(room)
+                        }
                     }
                 }
                 .onDelete(perform: deleteChatRooms)
@@ -116,6 +133,14 @@ struct ChatListView: View {
                 .screenCentered()
             }
         }
+        .alert(
+            languageManager.string(LocalizedStringResource("You can pin up to 3 chats", comment: "Alert title when the user tries to pin a fourth chat.")),
+            isPresented: $showingPinLimit
+        ) {
+            Button(languageManager.string("OK"), role: .cancel) {}
+        } message: {
+            Text(languageManager.string(LocalizedStringResource("Unpin another chat first.", comment: "Alert message: a chat has to be unpinned before another can be pinned.")))
+        }
         .onAppear {
             chatService.modelContext = modelContext
             createSampleDataIfNeeded()
@@ -125,6 +150,25 @@ struct ChatListView: View {
         .onChange(of: router.roomToOpen, initial: true) {
             if let roomID = router.takeRoomToOpen() {
                 selectedRoomID = roomID
+            }
+        }
+    }
+
+    private func pinTitle(for room: ChatRoom) -> String {
+        room.isPinned
+            ? languageManager.string(LocalizedStringResource("Unpin", comment: "Unpins a chat from the top of the chat list."))
+            : languageManager.string(LocalizedStringResource("Pin", comment: "Pins a chat to the top of the chat list."))
+    }
+
+    private func togglePin(_ room: ChatRoom) {
+        let repository: ChatRoomRepositoryProtocol = LocalChatRoomRepository(modelContext: modelContext)
+        Task {
+            do {
+                if try await repository.setPinned(!room.isPinned, of: room) == .limitReached {
+                    showingPinLimit = true
+                }
+            } catch {
+                chatListLogger.error("Failed to pin chat room: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -237,11 +281,19 @@ struct ChatRoomRow: View {
                         Spacer()
                     }
 
-                    Text(room.timestamp, style: .time)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
+                    HStack(spacing: 4) {
+                        if room.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(languageManager.string(LocalizedStringResource("Pinned", comment: "VoiceOver: this chat is pinned to the top of the list.")))
+                        }
+                        Text(room.timestamp, style: .time)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                 }
 
                 HStack {
