@@ -212,7 +212,14 @@ final class TalkMVPUITests: XCTestCase {
         // From its left edge and not too far: the user's own bubble sits against the right
         // edge, and a drag that ran off the screen was sometimes dropped.
         let start = bubble.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 90, dy: 0)))
+        // At a finger's pace, resting before it lifts. The default drag is over in 0.2 s, and as
+        // the first swipe after launch it sometimes left the bubble 16 points along, Reply shut.
+        start.press(
+            forDuration: 0.05,
+            thenDragTo: start.withOffset(CGVector(dx: 90, dy: 0)),
+            withVelocity: 150,
+            thenHoldForDuration: 0.2
+        )
         let cancel = app.buttons["Cancel"]
         let reply = app.buttons["Reply"]
         let deadline = Date().addingTimeInterval(3)
