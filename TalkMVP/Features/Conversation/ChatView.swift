@@ -72,6 +72,10 @@ struct ChatView: View {
     /// every bubble. Nil until loaded.
     @State var senderStandings: [String: FriendStanding]?
 
+    /// Where the conversation is scrolled to.
+    @State var scrollPosition = ScrollPosition(edge: .bottom)
+    @State var newestMessageFollower = NewestMessageFollower()
+
     // MARK: - Search & Summary
     @State var searchText: String = ""
     /// Whether the search field is on screen; it shows only when Search is chosen.

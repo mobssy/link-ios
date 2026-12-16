@@ -4017,3 +4017,51 @@ struct PinsAndFavoritesTests {
         #expect(try repo.setFavorite(true, of: new) == .limitReached, "still four favorites")
     }
 }
+
+// MARK: - Following the newest message
+
+@Suite("Following the newest message")
+struct NewestMessageFollowerTests {
+    @Test("A chat opens following its newest message")
+    func startsFollowing() {
+        #expect(NewestMessageFollower().isFollowing)
+    }
+
+    @Test("A finger on the chat stops the following", arguments: [ScrollPhase.tracking, .interacting, .decelerating])
+    func userScrollStopsFollowing(phase: ScrollPhase) {
+        var follower = NewestMessageFollower()
+        follower.scrollPhaseChanged(to: phase, distanceToEnd: 0)
+        #expect(!follower.isFollowing)
+    }
+
+    @Test("Where a scroll ends decides whether it follows again", arguments: [
+        (CGFloat(-200), true), (0, true), (NewestMessageFollower.tolerance, true), (NewestMessageFollower.tolerance + 1, false), (500, false)
+    ])
+    func restingPlaceDecides(distance: CGFloat, follows: Bool) {
+        var follower = NewestMessageFollower()
+        follower.scrollPhaseChanged(to: .interacting, distanceToEnd: distance)
+        follower.scrollPhaseChanged(to: .idle, distanceToEnd: distance)
+        #expect(follower.isFollowing == follows)
+    }
+
+    @Test("The app's own scrolling changes nothing")
+    func programmaticScrollKeepsState() {
+        var follower = NewestMessageFollower()
+        follower.scrollPhaseChanged(to: .animating, distanceToEnd: 300)
+        #expect(follower.isFollowing)
+
+        follower.scrollPhaseChanged(to: .interacting, distanceToEnd: 300)
+        follower.scrollPhaseChanged(to: .animating, distanceToEnd: 300)
+        #expect(!follower.isFollowing)
+    }
+
+    @Test("The distance to the end counts what the message field covers")
+    func distanceCountsTheBottomInset() {
+        let layout = ConversationLayout(contentHeight: 1000, containerHeight: 600, bottomInset: 80)
+        #expect(layout.distanceToEnd(atOffset: 480) == 0)
+        #expect(layout.distanceToEnd(atOffset: 400) == 80)
+
+        let short = ConversationLayout(contentHeight: 200, containerHeight: 600, bottomInset: 80)
+        #expect(short.distanceToEnd(atOffset: 0) < 0, "a chat that fits is at its end")
+    }
+}

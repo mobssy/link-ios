@@ -485,6 +485,65 @@ final class TalkMVPUITests: XCTestCase {
         XCTAssertTrue(suggestions.waitForNonExistence(timeout: 5), "searching hides the suggestions")
     }
 
+    /// Opens the translated group chat, whose bubbles grow as each translation arrives.
+    private func openTranslatedGroupChat(_ orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        app.launchArguments += ["-translationEnabled", "YES"]
+        app.launch()
+        signInWithTestMode()
+        tab("Chats").tap()
+        app.staticTexts["Study Group"].firstMatch.tap()
+    }
+
+    private func message(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'message_' AND label CONTAINS %@", text))
+            .firstMatch
+    }
+
+    /// The reply suggestions, once they have arrived and the chat has settled around them.
+    private func waitForReplySuggestions() throws -> XCUIElement {
+        let suggestions = app.descendants(matching: .any)["Suggested replies"].firstMatch
+        guard suggestions.waitForExistence(timeout: 90) else {
+            throw XCTSkip("No reply suggestions: they need Apple Intelligence")
+        }
+        sleep(2)
+        return suggestions
+    }
+
+    @MainActor
+    func testNewestMessageStaysInViewAsTranslationsAndSuggestionsArrive() throws {
+        // Upright the chat first fits the screen and then outgrows it; sideways it never fits.
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            openTranslatedGroupChat(orientation)
+            let suggestions = try waitForReplySuggestions()
+            let last = message(containing: "café para todos")
+            XCTAssertTrue(last.exists)
+            XCTAssertLessThanOrEqual(last.frame.maxY, suggestions.frame.minY + 1, "the newest message ends above the suggestions")
+            app.terminate()
+        }
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    func testReadingOlderMessagesIsNotInterruptedBySuggestions() throws {
+        openTranslatedGroupChat(.landscapeLeft)
+        let first = message(containing: "来週の勉強会")
+        let list = app.scrollViews["messagesScrollView"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        list.swipeDown(velocity: .fast)
+        let suggestions = app.descendants(matching: .any)["Suggested replies"].firstMatch
+        XCTAssertFalse(suggestions.exists, "the user scrolls up before the suggestions arrive")
+
+        let arrived = try waitForReplySuggestions()
+        XCTAssertTrue(first.exists)
+        XCTAssertGreaterThan(first.frame.maxY, 0, "the chat stays at the older messages")
+        XCTAssertLessThan(first.frame.minY, arrived.frame.minY)
+        let last = message(containing: "café para todos")
+        XCTAssertTrue(!last.exists || last.frame.maxY > arrived.frame.minY, "the chat did not jump to the end")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     @MainActor
     func testWideWindowShowsChatListBesideConversation() throws {
         // A regular-width window (iPad, iPhone Duo's inner display) keeps the chat list on

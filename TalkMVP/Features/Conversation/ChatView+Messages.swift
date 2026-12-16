@@ -26,73 +26,77 @@ extension ChatView {
 
     @ViewBuilder
     func messagesScrollView(viewModel: ChatViewModel) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 8) {
-                    // Pagination trigger: appears when the user scrolls to the top
-                    if viewModel.hasMoreMessages {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .onAppear {
-                                Task { await viewModel.loadMoreMessages() }
-                            }
-                    }
-
-                    searchStatus(viewModel: viewModel)
-
-                    messagesList(viewModel: viewModel)
-
-                    if viewModel.otherUserTyping {
-                        TypingIndicatorView(senderName: chatRoom.name)
-                            .id("typing_indicator")
-                            .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
-                            .accessibilityLabel(languageManager.string("\(chatRoom.name) is typing"))
-                            .accessibilityIdentifier("typingIndicator")
-                    }
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(spacing: 8) {
+                // Pagination trigger: appears when the user scrolls to the top
+                if viewModel.hasMoreMessages {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .onAppear {
+                            Task { await viewModel.loadMoreMessages() }
+                        }
                 }
-                .padding(.top, 8)
-                .padding(.horizontal, 12)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            // At the accessibility text sizes the title and the reply suggestions are big enough
-            // that large message text sliding under their soft edge reads through them; a hard
-            // edge keeps them legible.
-            .scrollEdgeEffectStyle(dynamicTypeSize.isAccessibilitySize ? .hard : .soft, for: [.top, .bottom])
-            // A translation arriving makes a bubble taller after the chat has scrolled to the
-            // newest message; anchored at the bottom, that message stays in view instead of
-            // sliding under the message field.
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .accessibilityLabel(languageManager.string(LocalizedStringResource("Messages", comment: "VoiceOver name for the list of messages in a chat")))
-            .accessibilityHint(languageManager.string("Scroll up and down to review messages"))
-            .accessibilityIdentifier("messagesScrollView")
-            .onChange(of: viewModel.messages.count) { _, _ in
-                scrollToBottomInline(proxy: proxy)
-            }
-            .onChange(of: viewModel.otherUserTyping) { _, isTyping in
-                if isTyping {
-                    scrollToBottomInline(proxy: proxy)
+
+                searchStatus(viewModel: viewModel)
+
+                messagesList(viewModel: viewModel)
+
+                if viewModel.otherUserTyping {
+                    TypingIndicatorView(senderName: chatRoom.name)
+                        .id("typing_indicator")
+                        .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+                        .accessibilityLabel(languageManager.string("\(chatRoom.name) is typing"))
+                        .accessibilityIdentifier("typingIndicator")
                 }
             }
-            .onTapGesture {
-                isTextFieldFocused = false
+            .padding(.top, 8)
+            .padding(.horizontal, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        // At the accessibility text sizes the title and the reply suggestions are big enough
+        // that large message text sliding under their soft edge reads through them; a hard
+        // edge keeps them legible.
+        .scrollEdgeEffectStyle(dynamicTypeSize.isAccessibilitySize ? .hard : .soft, for: [.top, .bottom])
+        // A translation arriving makes a bubble taller, and the reply suggestions raise the
+        // bottom edge, both after the chat has opened at its newest message. The anchor alone
+        // misses a chat that fitted the screen until then, so the follower scrolls it.
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .scrollPosition($scrollPosition)
+        .onScrollPhaseChange { _, phase, context in
+            let layout = ConversationLayout(context.geometry)
+            newestMessageFollower.scrollPhaseChanged(
+                to: phase,
+                distanceToEnd: layout.distanceToEnd(atOffset: context.geometry.contentOffset.y)
+            )
+        }
+        .onScrollGeometryChange(for: ConversationLayout.self, of: ConversationLayout.init) { _, _ in
+            if newestMessageFollower.isFollowing {
+                scrollToNewest()
             }
+        }
+        .accessibilityLabel(languageManager.string(LocalizedStringResource("Messages", comment: "VoiceOver name for the list of messages in a chat")))
+        .accessibilityHint(languageManager.string("Scroll up and down to review messages"))
+        .accessibilityIdentifier("messagesScrollView")
+        .onChange(of: viewModel.messages.count) { _, _ in
+            scrollToNewest()
+        }
+        .onChange(of: viewModel.otherUserTyping) { _, isTyping in
+            if isTyping {
+                scrollToNewest()
+            }
+        }
+        .onTapGesture {
+            isTextFieldFocused = false
         }
     }
 
-    func scrollToBottomInline(proxy: ScrollViewProxy) {
+    func scrollToNewest() {
         let animation: Animation = reduceMotion ?
             .easeInOut(duration: 0.1) :
             .spring(response: 0.5, dampingFraction: 0.8, blendDuration: 0.2)
-
-        if let lastMessage = viewModel?.messages.last {
-            withAnimation(animation) {
-                proxy.scrollTo(lastMessage.id, anchor: UnitPoint.bottom)
-            }
-        } else if viewModel?.otherUserTyping == true {
-            withAnimation(animation) {
-                proxy.scrollTo("typing_indicator", anchor: UnitPoint.bottom)
-            }
+        withAnimation(animation) {
+            scrollPosition.scrollTo(edge: .bottom)
         }
     }
 
