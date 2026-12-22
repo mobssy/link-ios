@@ -17,7 +17,10 @@ struct SSOSignInView: View {
         VStack(spacing: 12) {
             orDivider
             appleButton
-            googleButton
+            // Without a client ID it could only fail, so it isn't offered.
+            if GoogleOAuthConfig.isConfigured {
+                googleButton
+            }
         }
     }
 
