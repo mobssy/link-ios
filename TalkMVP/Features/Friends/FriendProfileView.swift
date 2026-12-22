@@ -137,8 +137,8 @@ struct FriendProfileView: View {
 
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button(languageManager.string("Share Profile")) {
-                        shareProfile()
+                    ShareLink(item: "\(friendship.friendName) (\(friendship.friendEmail))") {
+                        Text(languageManager.string("Share Profile"))
                     }
 
                     Divider()
@@ -309,15 +309,6 @@ struct FriendProfileView: View {
                 showingChatOpenFailed = true
             }
         }
-    }
-
-    private func shareProfile() {
-        let profileText = "\(friendship.friendName) (\(friendship.friendEmail))"
-        let activityVC = UIActivityViewController(activityItems: [profileText], applicationActivities: nil)
-        guard let scene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-              let rootVC = scene.keyWindow?.rootViewController else { return }
-        rootVC.present(activityVC, animated: true)
     }
 
     private func reportUser() {
