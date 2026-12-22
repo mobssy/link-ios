@@ -14,7 +14,7 @@ private let roomRepoLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "
 
 /// Protocol defining chat room data operations
 protocol ChatRoomRepositoryProtocol {
-    /// Fetch all chat rooms
+    /// Fetch all chat rooms, in the order the chat list shows them (`ChatRoom.listOrder`)
     func fetchChatRooms() async throws -> [ChatRoom]
 
     /// Fetch a specific chat room by ID
@@ -53,12 +53,8 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
     }
 
     func fetchChatRooms() async throws -> [ChatRoom] {
-        let descriptor = FetchDescriptor<ChatRoom>(
-            sortBy: [SortDescriptor(\ChatRoom.timestamp, order: .reverse)]
-        )
-
         do {
-            return try modelContext.fetch(descriptor)
+            return ChatRoom.listOrder(try modelContext.fetch(FetchDescriptor<ChatRoom>()))
         } catch {
             roomRepoLogger.error("Failed to fetch chat rooms: \(error.localizedDescription, privacy: .public)")
             throw RepositoryError.fetchFailed(error)
@@ -79,13 +75,8 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
     }
 
     func saveChatRoom(_ chatRoom: ChatRoom) async throws {
-        do {
-            modelContext.insert(chatRoom)
-            try modelContext.save()
-        } catch {
-            roomRepoLogger.error("Failed to save chat room: \(error.localizedDescription, privacy: .public)")
-            throw RepositoryError.saveFailed(error)
-        }
+        modelContext.insert(chatRoom)
+        try save("save chat room")
     }
 
     func updateChatRoom(_ chatRoom: ChatRoom, lastMessage: String, timestamp: Date) async throws {
@@ -136,19 +127,14 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
     }
 
     func setPinned(_ pinned: Bool, of chatRoom: ChatRoom) async throws -> LimitedChange {
-        guard pinned != chatRoom.isPinned else { return .changed }
+        guard pinned != chatRoom.isPinned else { return .applied }
         if pinned {
             let pinnedCount = try modelContext.fetchCount(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.pinnedAt != nil }))
             guard pinnedCount < PinLimits.chats else { return .limitReached }
         }
         chatRoom.pinnedAt = pinned ? Date() : nil
-        do {
-            try modelContext.save()
-        } catch {
-            roomRepoLogger.error("Failed to pin chat room: \(error.localizedDescription, privacy: .public)")
-            throw RepositoryError.saveFailed(error)
-        }
-        return .changed
+        try save("pin chat room")
+        return .applied
     }
 
     func deleteChatRoom(_ chatRoom: ChatRoom) async throws {
@@ -169,5 +155,14 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
             throw RepositoryError.deleteFailed(error)
         }
         filePaths.forEach(attachmentFiles.removeFile(atStoredPath:))
+    }
+
+    private func save(_ action: String) throws {
+        do {
+            try modelContext.save()
+        } catch {
+            roomRepoLogger.error("Failed to \(action, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw RepositoryError.saveFailed(error)
+        }
     }
 }

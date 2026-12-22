@@ -136,14 +136,11 @@ struct FriendRow: View {
             }
             .tint(friendship.notificationsEnabled ? .gray : .blue)
         }
-        .alert(
-            languageManager.string(LocalizedStringResource("You can add up to 3 favorites", comment: "Alert title when the user tries to add a fourth favorite friend.")),
+        .limitAlert(
+            LocalizedStringResource("You can add up to 3 favorites", comment: "Alert title when the user tries to add a fourth favorite friend."),
+            message: LocalizedStringResource("Remove another favorite first.", comment: "Alert message: a favorite has to be removed before another can be added."),
             isPresented: $showingFavoriteLimit
-        ) {
-            Button(languageManager.string("OK"), role: .cancel) {}
-        } message: {
-            Text(languageManager.string(LocalizedStringResource("Remove another favorite first.", comment: "Alert message: a favorite has to be removed before another can be added.")))
-        }
+        )
     }
 
     private var friendships: FriendshipRepositoryProtocol {
@@ -151,8 +148,10 @@ struct FriendRow: View {
     }
 
     private func toggleFavorite() {
+        // A refused favorite changed nothing, so there is nothing to reload.
         if (try? friendships.setFavorite(!friendship.isFavorite, of: friendship)) == .limitReached {
             showingFavoriteLimit = true
+            return
         }
         onDataChanged()
     }
