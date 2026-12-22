@@ -22,6 +22,11 @@ struct MessageBubbleView: View {
     var languageBadge: String?
     /// How to translate a received text message, shown under it in the bubble; nil for none.
     var translation: MessageTranslation?
+    /// The message this one answers, when it is still there to show.
+    var quote: MessageQuote?
+    var reactions: [MessageReaction] = []
+    /// Adds the reader's reaction with this emoji, or takes it back.
+    var onReact: ((String) -> Void)?
     /// Whether the time and read receipt show under the bubble: only on the last message of a run.
     var showsTime = true
     /// Hears the translation once it is shown, so the message can be read out with it.
@@ -97,7 +102,7 @@ struct MessageBubbleView: View {
             }
 
             // 메시지 타입에 따른 콘텐츠
-            messageContent
+            quotedContent
                 .padding(.horizontal, message.messageType == .image ? 4 : 16)
                 .padding(.vertical, message.messageType == .image ? 4 : 10)
                 .background(
@@ -106,21 +111,50 @@ struct MessageBubbleView: View {
                 )
                 .foregroundStyle(message.isFromCurrentUser ? ownBubbleContent : .primary)
 
+            if !reactions.isEmpty {
+                MessageReactionsView(
+                    reactions: reactions,
+                    alignment: message.isFromCurrentUser ? .trailing : .leading
+                ) { onReact?($0) }
+                .padding(.top, 2)
+            }
+
             if showsTime || hasStatus {
                 footer
             }
         }
     }
 
-    /// Bookmarked, disappearing or scheduled: worth showing even where the time is left out.
+    @ViewBuilder
+    private var quotedContent: some View {
+        if let quote {
+            VStack(alignment: .leading, spacing: 8) {
+                MessageQuoteView(quote: quote)
+                messageContent
+            }
+            // Both keep all their lines at the larger text sizes, rather than being cut short.
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            messageContent
+        }
+    }
+
+    /// Edited, bookmarked, disappearing or scheduled: worth showing even where the time is left out.
     private var hasStatus: Bool {
-        message.isBookmarked || (message.isDisappearing && message.disappearAfterSeconds > 0) || message.isPendingScheduled
+        message.isEdited || message.isBookmarked || (message.isDisappearing && message.disappearAfterSeconds > 0) || message.isPendingScheduled
     }
 
     private var footer: some View {
         HStack(spacing: 4) {
             if showsTime {
                 Text(message.timestamp, style: .time)
+                    .font(.caption2)
+                    .foregroundStyle(Color.secondary)
+            }
+
+            if message.isEdited {
+                let edited = languageManager.string(LocalizedStringResource("Edited", comment: "Under a message whose text was changed after it was sent"))
+                Text(verbatim: showsTime ? "· \(edited)" : edited)
                     .font(.caption2)
                     .foregroundStyle(Color.secondary)
             }
@@ -198,7 +232,8 @@ struct MessageBubbleView: View {
                 }
             } else {
                 Text(message.text)
-                    .multilineTextAlignment(message.isFromCurrentUser ? .trailing : .leading)
+                    // Under a quote, which starts at the left, the answer does too.
+                    .multilineTextAlignment(message.isFromCurrentUser && quote == nil ? .trailing : .leading)
             }
 
         case .image:

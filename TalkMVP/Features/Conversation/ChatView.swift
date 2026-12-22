@@ -375,7 +375,7 @@ struct ChatView: View {
         .sheet(isPresented: $showingReactionPicker) {
             ReactionPickerView(message: reactionToMessage) { emoji in
                 if let message = reactionToMessage {
-                    addReaction(emoji: emoji, to: message)
+                    toggleReaction(emoji, on: message)
                 }
                 showingReactionPicker = false
             }

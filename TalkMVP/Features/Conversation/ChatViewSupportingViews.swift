@@ -93,7 +93,6 @@ struct ReactionPickerView: View {
     let message: Message?
     let onReactionSelected: (String) -> Void
 
-    private let reactions = ["👍", "❤️", "😂", "😮", "😢", "😡", "👏", "🎉"]
     @ScaledMetric(relativeTo: .largeTitle) private var emojiSize: CGFloat = 32
 
     var body: some View {
@@ -103,7 +102,7 @@ struct ReactionPickerView: View {
                 .foregroundStyle(Color.secondary)
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
-                ForEach(reactions, id: \.self) { emoji in
+                ForEach(MessageReaction.choices, id: \.self) { emoji in
                     Button(action: {
                         onReactionSelected(emoji)
                     }) {

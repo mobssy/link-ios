@@ -157,7 +157,10 @@ Soft, generously rounded forms throughout: bubbles at 20pt, glass panels at 16pt
 - **Own:** Periwinkle Mist with Ink on Mist text, right-aligned, with a read receipt (checkmark circle) under it.
 - **Incoming:** translucent gray, left-aligned, sender name in caption above, avatar with a language-code badge beside it.
 - **Translation:** inside the incoming bubble under a divider, in one of three states and never ahead of the truth. Translating: a small spinner and "Translating…" in caption. Translated: the translate glyph, then the translation in body with a hanging indent; no word label. Failed: "Couldn't translate" with a Try Again button. VoiceOver reads the same state with the message.
-- **Time and receipt:** only the last message of a run (one sender, each within 5 minutes of the next) shows the time and, for your own messages, the read receipt in Periwinkle Deep / brand text color. Status glyphs (bookmark, flame for disappearing, clock for scheduled) show on any message that has them, in caption 2.
+- **Time and receipt:** only the last message of a run (one sender, each within 5 minutes of the next) shows the time and, for your own messages, the read receipt in Periwinkle Deep / brand text color. "Edited" follows the time after a middle dot, in the same style. Status glyphs (bookmark, flame for disappearing, clock for scheduled) show on any message that has them, in caption 2.
+
+- **Quote:** a reply carries the message it answers at the top of its bubble: a 3pt soft bar, the author in semibold caption, and up to two lines of the text in subheadline, left-aligned with the reply under it. Where the chat is translated, it quotes the translation. A deleted message is no longer quoted.
+- **Reactions:** pills right under the bubble, in the picker's order, with a number when more than one person picked the emoji. The reader's own are Periwinkle Mist, other people's the incoming gray. They are 8pt apart and wrap to a new line when they run out of width. Tapping one adds the reader's or takes it back.
 
 ### Message Field
 - **Style:** capsule of interactive Liquid Glass, 14pt by 8pt padding, between a plus button and the mic or send button.

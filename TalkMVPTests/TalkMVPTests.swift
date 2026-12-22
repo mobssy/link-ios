@@ -2829,12 +2829,104 @@ struct ChatViewModelTests {
         await viewModel.sendMessage()?.value
         let message = try #require(viewModel.messages.first)
 
-        await viewModel.addReaction("👍", to: message, from: "me").value
+        await viewModel.toggleReaction("👍", on: message, from: "me").value
         await viewModel.toggleBookmark(message).value
 
         #expect(!context.hasChanges, "both edits were saved")
         #expect(message.hasReaction("👍", from: "me"))
         #expect(message.isBookmarked)
+
+        await viewModel.toggleReaction("👍", on: message, from: "me").value
+        #expect(!context.hasChanges)
+        #expect(message.reactions.isEmpty, "the same emoji again takes it back")
+    }
+
+    @Test("A reply finds the message it answers, even one further back than what is loaded")
+    func replyFindsItsOriginal() async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        let start = Date(timeIntervalSince1970: 1_000)
+        let original = Message(text: "original", isFromCurrentUser: false, sender: "Mina", chatRoomId: room.id.uuidString)
+        original.timestamp = start
+        context.insert(original)
+        for index in 1...60 {
+            let filler = Message(text: "\(index)", isFromCurrentUser: true, chatRoomId: room.id.uuidString)
+            filler.timestamp = start.addingTimeInterval(Double(index))
+            context.insert(filler)
+        }
+        let reply = Message(text: "reply", isFromCurrentUser: true, chatRoomId: room.id.uuidString, replyToMessageId: original.id)
+        reply.timestamp = start.addingTimeInterval(100)
+        context.insert(reply)
+        try context.save()
+        let viewModel = makeViewModel(context, room: room)
+
+        await viewModel.loadMessages()
+        #expect(!viewModel.messages.contains { $0.id == original.id })
+        #expect(viewModel.original(answeredBy: reply)?.text == "original")
+        #expect(viewModel.original(answeredBy: original) == nil, "not a reply")
+
+        await viewModel.loadMoreMessages()
+        #expect(viewModel.original(answeredBy: reply)?.id == original.id)
+
+        viewModel.deleteMessage(original)
+        #expect(viewModel.original(answeredBy: reply) == nil, "a deleted message is no longer quoted")
+    }
+
+    @Test("A disappeared message is no longer quoted, even one further back than what is loaded", arguments: [2, 60])
+    func expiredOriginalIsNotQuoted(messagesSince count: Int) async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        let roomID = room.id.uuidString
+        let start = Date(timeIntervalSinceNow: -1_000)
+        let original = Message(text: "secret", isFromCurrentUser: false, sender: "Mina", chatRoomId: roomID)
+        original.timestamp = start
+        original.isDisappearing = true
+        original.disappearAfterSeconds = 5_000
+        context.insert(original)
+        for index in 1...count {
+            let filler = Message(text: "\(index)", isFromCurrentUser: true, chatRoomId: roomID)
+            filler.timestamp = start.addingTimeInterval(Double(index))
+            context.insert(filler)
+        }
+        let reply = Message(text: "reply", isFromCurrentUser: true, chatRoomId: roomID, replyToMessageId: original.id)
+        reply.timestamp = start.addingTimeInterval(100)
+        context.insert(reply)
+        try context.save()
+        let viewModel = makeViewModel(context, room: room)
+        // The load that opening the chat starts, so it can't finish in the middle of the deletion.
+        while viewModel.messages.isEmpty { await Task.yield() }
+        await viewModel.loadMessages()
+        #expect(viewModel.original(answeredBy: reply)?.text == "secret", "its time isn't up yet")
+        #expect(viewModel.expiredMessages().isEmpty)
+
+        original.disappearAfterSeconds = 10
+        #expect(viewModel.original(answeredBy: reply) == nil, "hidden even before it is deleted")
+        let expired = viewModel.expiredMessages()
+        #expect(expired.map(\.id) == [original.id])
+
+        await viewModel.deleteExpiredMessages(expired).value
+        #expect(viewModel.expiredMessages().isEmpty)
+        #expect(viewModel.original(answeredBy: reply) == nil)
+        #expect(try !context.fetch(FetchDescriptor<Message>()).contains { $0.text == "secret" })
+    }
+
+    @Test("A row wraps when the next view doesn't fit, and never drops one that is too wide")
+    func wrappingRowLines() {
+        #expect(WrappingRow.lines(widths: [50, 50, 50], spacing: 10, in: 170) == [0..<3])
+        #expect(WrappingRow.lines(widths: [50, 50, 50], spacing: 10, in: 169) == [0..<2, 2..<3])
+        #expect(WrappingRow.lines(widths: [200, 50], spacing: 10, in: 100) == [0..<1, 1..<2])
+        #expect(WrappingRow.lines(widths: [], spacing: 10, in: 100).isEmpty)
+    }
+
+    @Test("Reactions keep the picker's order, count people and know the reader's own")
+    func reactionList() {
+        let list = MessageReaction.list(["🎉": ["sam"], "👍": ["me", "sam"], "🦊": ["sam"], "😂": []], readBy: "me")
+        #expect(list == [
+            MessageReaction(emoji: "👍", count: 2, isMine: true),
+            MessageReaction(emoji: "🎉", count: 1, isMine: false),
+            MessageReaction(emoji: "🦊", count: 1, isMine: false),
+        ])
+        #expect(MessageReaction.list(["👍": ["sam"]], readBy: nil).first?.isMine == false)
     }
 
     @Test("Expired disappearing messages leave the conversation, the store and the disk")

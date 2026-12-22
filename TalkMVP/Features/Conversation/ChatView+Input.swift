@@ -18,13 +18,13 @@ extension ChatView {
                 replySuggestionsBar(viewModel: viewModel)
             }
 
-            if let replyingTo = replyingToMessage {
+            if let quote = replyingToMessage.map(quote(of:)) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(languageManager.string("Replying to \(replyingTo.isFromCurrentUser ? meAsSender : chatRoom.name)"))
+                        Text(languageManager.string("Replying to \(quote.author)"))
                             .font(.caption)
                             .foregroundStyle(Color.secondary)
-                        Text(replyingTo.text)
+                        Text(quote.text)
                             .font(.caption)
                             .foregroundStyle(Color.primary)
                             .lineLimit(2)

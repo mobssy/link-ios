@@ -4,14 +4,10 @@
 
 import SwiftUI
 import MessageUI
-import os
-
-private let helpLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TalkMVP", category: "HelpView")
 
 struct HelpView: View {
     @Environment(LanguageManager.self) var languageManager
     @Environment(\.dismiss) private var dismiss
-    @State private var showingSupportSheet = false
     @State private var showingMailComposer = false
     @State private var expandedSections: Set<String> = []
 
@@ -145,21 +141,6 @@ struct HelpView: View {
                             .font(.caption)
                     }
                 }
-
-                Button {
-                    showingSupportSheet = true
-                } label: {
-                    HStack {
-                        Image(systemName: "message.fill")
-                            .foregroundStyle(.appPrimaryText)
-                        Text(languageManager.string("Send Feedback"))
-                            .foregroundStyle(Color.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .foregroundStyle(Color.secondary)
-                            .font(.caption)
-                    }
-                }
             } header: {
                 Text(languageManager.string("Contact Support"))
             }
@@ -177,10 +158,6 @@ struct HelpView: View {
         }
         .navigationTitle(languageManager.string("Help"))
         .navigationBarTitleDisplayMode(.large)
-        .sheet(isPresented: $showingSupportSheet) {
-            FeedbackView()
-                .environment(languageManager)
-        }
     }
 
     private func toggleSection(_ sectionId: String) {
@@ -294,62 +271,6 @@ struct FAQCategoryView: View {
                 .padding(.bottom, 8)
             }
         }
-    }
-}
-
-// MARK: - Feedback View
-struct FeedbackView: View {
-    @Environment(LanguageManager.self) var languageManager
-    @Environment(\.dismiss) private var dismiss
-    @State private var feedbackText = ""
-    @State private var showingConfirmation = false
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                TextEditor(text: $feedbackText)
-                    .padding()
-                    .overlay(alignment: .topLeading) {
-                        if feedbackText.isEmpty {
-                            Text(languageManager.string("Share your feedback..."))
-                                .foregroundStyle(Color.secondary)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 24)
-                                .allowsHitTesting(false)
-                        }
-                    }
-
-                Spacer()
-            }
-            .navigationTitle(languageManager.string("Send Feedback"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(languageManager.string("Cancel")) {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(languageManager.string(LocalizedStringResource("Send", comment: "Button that sends the written feedback"))) {
-                        sendFeedback()
-                    }
-                    .disabled(feedbackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .alert(languageManager.string("Feedback Sent"), isPresented: $showingConfirmation) {
-                Button(languageManager.string("OK")) {
-                    dismiss()
-                }
-            } message: {
-                Text(languageManager.string("Thank you for your feedback!"))
-            }
-        }
-    }
-
-    private func sendFeedback() {
-        // TODO: Implement actual feedback submission to backend
-        helpLogger.info("Feedback submitted: \(feedbackText, privacy: .private)")
-        showingConfirmation = true
     }
 }
 
