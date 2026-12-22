@@ -51,6 +51,15 @@ class AppLockManager {
         defaults.bool(forKey: Self.enabledKey)
     }
 
+    /// Whether the device has a passcode to unlock the app with.
+    var isAvailable: Bool { authenticator.canAuthenticate() }
+
+    /// Turns App Lock on or off. Without a passcode on the device nothing could unlock the app
+    /// again, so it stays off.
+    func setEnabled(_ enabled: Bool) {
+        defaults.set(enabled && isAvailable, forKey: Self.enabledKey)
+    }
+
     // 앱 시작 시 현재 설정을 반영하여 잠금 여부 결정
     func updateLockStateOnLaunch() {
         if isLockEnabled && !authenticator.canAuthenticate() {

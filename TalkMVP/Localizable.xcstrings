@@ -1034,6 +1034,40 @@
         }
       }
     },
+    "To use App Lock, first set a passcode for this device in the Settings app." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para usar el bloqueo de aplicación, primero configura un código para este dispositivo en la app Ajustes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリロックを使うには、まず「設定」アプリでこのデバイスのパスコードを設定してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 잠금을 사용하려면 먼저 설정 앱에서 이 기기의 암호를 설정하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用应用锁定，请先在“设置”App中为此设备设置密码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用 App 鎖定，請先在「設定」App 中為此裝置設定密碼。"
+          }
+        }
+      }
+    },
     "Unpin" : {
       "comment" : "Unpins a chat from the top of the chat list.",
       "localizations" : {

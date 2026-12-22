@@ -3466,6 +3466,32 @@ struct AppLockTests {
         #expect(!defaults.bool(forKey: AppLockManager.enabledKey))
     }
 
+    @Test("App Lock turns on only with a passcode on the device to unlock it with", arguments: [true, false])
+    func turningOnNeedsAPasscode(hasPasscode: Bool) {
+        let device = FakeAuthenticator()
+        device.available = hasPasscode
+        let defaults = makeDefaults(lockEnabled: false)
+        let lock = AppLockManager(authenticator: device, defaults: defaults)
+
+        lock.setEnabled(true)
+        lock.handleScenePhase(.background)
+
+        #expect(lock.isAvailable == hasPasscode)
+        #expect(defaults.bool(forKey: AppLockManager.enabledKey) == hasPasscode)
+        #expect(lock.isLocked == hasPasscode, "without one, leaving the app would lock its owner out")
+    }
+
+    @Test("App Lock can be turned off whether or not the device still has a passcode", arguments: [true, false])
+    func turningOffAlwaysWorks(hasPasscode: Bool) {
+        let device = FakeAuthenticator()
+        device.available = hasPasscode
+        let defaults = makeDefaults(lockEnabled: true)
+
+        AppLockManager(authenticator: device, defaults: defaults).setEnabled(false)
+
+        #expect(!defaults.bool(forKey: AppLockManager.enabledKey))
+    }
+
     @Test("Leaving the app locks it only when App Lock is on", arguments: [true, false])
     func backgroundLocksWhenEnabled(enabled: Bool) {
         let lock = AppLockManager(authenticator: FakeAuthenticator(), defaults: makeDefaults(lockEnabled: enabled))
