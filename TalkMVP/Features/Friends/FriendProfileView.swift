@@ -24,7 +24,6 @@ struct FriendProfileView: View {
     @State private var showingChatOpenFailed = false
     @State private var showingBlockAlert = false
     @State private var showingUnblockAlert = false
-    @State private var showingReportConfirm = false
     @AppStorage("lastActivityEnabled") private var lastActivityEnabled = true
     @State private var lastActiveText: String?
 
@@ -138,19 +137,8 @@ struct FriendProfileView: View {
             }
 
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    ShareLink(item: "\(friendship.friendName) (\(friendship.friendEmail))") {
-                        Text(languageManager.string("Share Profile"))
-                    }
-
-                    Divider()
-
-                    Button(languageManager.string(Self.reportTitle), role: .destructive) {
-                        reportUser()
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .accessibilityLabel(languageManager.string("More options"))
+                ShareLink(item: "\(friendship.friendName) (\(friendship.friendEmail))") {
+                    Label(languageManager.string("Share Profile"), systemImage: "square.and.arrow.up")
                 }
             }
         }
@@ -180,12 +168,6 @@ struct FriendProfileView: View {
             )))
         }
         .onAppear { computeLastActivity() }
-        .alert(languageManager.string(Self.reportTitle), isPresented: $showingReportConfirm) {
-            Button(languageManager.string("Cancel"), role: .cancel) {}
-            Button(languageManager.string(Self.reportTitle), role: .destructive) {}
-        } message: {
-            Text(languageManager.string("Report \(friendship.friendName)?"))
-        }
     }
 
     private func computeLastActivity() {
@@ -316,10 +298,6 @@ struct FriendProfileView: View {
         }
     }
 
-    private func reportUser() {
-        showingReportConfirm = true
-    }
-
     /// On the button and in its alert. Its own key: the profile says "차단하기" where the
     /// Friends list's swipe action says "차단".
     private static let blockTitle = LocalizedStringResource(
@@ -327,9 +305,6 @@ struct FriendProfileView: View {
         defaultValue: "Block",
         comment: "Button on a friend's profile, and in its alert, that blocks them"
     )
-
-    /// In the menu, and as the title and button of the alert that asks first.
-    private static let reportTitle = LocalizedStringResource("Report", comment: "Reports a user for abuse")
 }
 
 // MARK: - Text shared by the Friends screens
