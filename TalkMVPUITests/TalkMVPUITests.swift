@@ -527,6 +527,8 @@ final class TalkMVPUITests: XCTestCase {
 
     @MainActor
     func testReadingOlderMessagesIsNotInterruptedBySuggestions() throws {
+        // Long enough to scroll up first, however quickly the model answers.
+        app.launchArguments += ["-UITestingReplySuggestionDelay", "10"]
         openTranslatedGroupChat(.landscapeLeft)
         let first = message(containing: "来週の勉強会")
         let list = app.scrollViews["messagesScrollView"].firstMatch
