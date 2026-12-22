@@ -78,17 +78,17 @@ class AuthManager {
 
     /// Chats saved before they had owners were shown to every account on the device. They go to
     /// the first account to use the app from then on that could have written them, so nobody's
-    /// chats disappear: while the device has a real account, neither the tester, whose chats are
-    /// deleted with it, nor an account made just now takes them. Does not save.
-    private func adoptUnownedChatRooms(for user: User, isNew: Bool = false) throws {
-        if isNew || TestAccount.isTester(user) {
-            let userID = user.id
-            let others = try modelContext.fetch(FetchDescriptor<User>(predicate: #Predicate { $0.id != userID }))
-            guard others.allSatisfy(TestAccount.isTester) else { return }
-        }
-        for room in try modelContext.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.ownerUserId == nil })) {
-            room.ownerUserId = user.id.uuidString
-        }
+    /// chats disappear. While the device has another real account, that leaves out the tester,
+    /// whose chats are deleted with it, and any account made after the last of these chats was
+    /// used, however often it signs in. Does not save.
+    private func adoptUnownedChatRooms(for user: User) throws {
+        let rooms = try modelContext.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.ownerUserId == nil }))
+        guard let lastUsed = rooms.map(\.timestamp).max() else { return }
+        let userID = user.id
+        let others = try modelContext.fetch(FetchDescriptor<User>(predicate: #Predicate { $0.id != userID }))
+        let couldHaveWrittenThem = !TestAccount.isTester(user) && user.createdAt <= lastUsed
+        guard couldHaveWrittenThem || others.allSatisfy(TestAccount.isTester) else { return }
+        for room in rooms { room.ownerUserId = user.id.uuidString }
     }
 
     func signUp(username: String, displayName: String, email: String, password: String) async {
@@ -131,7 +131,7 @@ class AuthManager {
             let accountID = newUser.id
             try await Task.detached { try store.setPassword(password, for: accountID) }.value
             modelContext.insert(newUser)
-            try activate(newUser, isNew: true)
+            try activate(newUser)
 
             // 샘플 친구들 추가
             createSampleFriends(for: newUser)
@@ -225,13 +225,12 @@ class AuthManager {
         publish(nil)
     }
 
-    /// Marks `user` as the one signed-in account and publishes it. `isNew` is for an account made
-    /// by this very sign-in.
-    private func activate(_ user: User, isNew: Bool = false) throws {
+    /// Marks `user` as the one signed-in account and publishes it.
+    private func activate(_ user: User) throws {
         try clearCurrentUserFlags()
         user.isCurrentUser = true
         user.lastActiveAt = Date()
-        try adoptUnownedChatRooms(for: user, isNew: isNew)
+        try adoptUnownedChatRooms(for: user)
         try modelContext.save()
         publish(user)
     }
@@ -341,8 +340,7 @@ class AuthManager {
             predicate: #Predicate<User> { user in user.ssoProvider == provider && user.ssoSubject == subject }
         )
         let user: User
-        let existingUser = try modelContext.fetch(descriptor).first
-        if let existingUser {
+        if let existingUser = try modelContext.fetch(descriptor).first {
             user = existingUser
         } else {
             user = User(
@@ -355,7 +353,7 @@ class AuthManager {
             user.ssoSubject = subject
             modelContext.insert(user)
         }
-        try activate(user, isNew: existingUser == nil)
+        try activate(user)
     }
 
     func updateProfile(displayName: String, statusMessage: String, profileImageData: Data?) {
