@@ -39,6 +39,9 @@ protocol MessageRepositoryProtocol {
 
     /// Mark messages as read in a chat room
     func markMessagesAsRead(in chatRoomId: String) async throws
+
+    /// The messages with these ids that still exist, in no particular order
+    func fetchMessages(withIDs ids: Set<UUID>) async throws -> [Message]
 }
 
 /// SwiftData implementation of MessageRepository
@@ -139,6 +142,17 @@ class LocalMessageRepository: MessageRepositoryProtocol {
         } catch {
             repoLogger.error("Failed to mark messages as read: \(error.localizedDescription, privacy: .public)")
             throw RepositoryError.updateFailed(error)
+        }
+    }
+}
+
+extension LocalMessageRepository {
+    func fetchMessages(withIDs ids: Set<UUID>) async throws -> [Message] {
+        do {
+            return try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { ids.contains($0.id) }))
+        } catch {
+            repoLogger.error("Failed to fetch messages by id: \(error.localizedDescription, privacy: .public)")
+            throw RepositoryError.fetchFailed(error)
         }
     }
 }

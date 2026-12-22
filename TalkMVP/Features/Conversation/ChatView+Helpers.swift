@@ -56,24 +56,8 @@ extension ChatView {
             case .translating, nil:
                 contentLabel = message.text
             }
-        case .image:
-            contentLabel = [languageManager.string(LocalizedStringResource("Photo", comment: "VoiceOver name for a photo message")), message.imageDescription]
-                .compactMap { $0 }
-                .joined(separator: ": ")
-        case .video:
-            contentLabel = languageManager.string(LocalizedStringResource("Video", comment: "Names a video message or attachment"))
-        case .audio:
-            // The row's label replaces its children's, so the transcript has to be read out here.
-            contentLabel = [languageManager.string("Audio message"), message.transcript]
-                .compactMap { $0 }
-                .joined(separator: ": ")
-        case .file:
-            let fileLabel = languageManager.string(LocalizedStringResource("File", comment: "Names a file message or attachment"))
-            contentLabel = "\(fileLabel): \(message.fileName ?? fileLabel)"
-        case .deleted:
-            contentLabel = languageManager.string("Deleted message")
-        case .location:
-            contentLabel = languageManager.string(LocalizedStringResource("Location shared", comment: "VoiceOver name for a location message"))
+        case .image, .video, .audio, .file, .deleted, .location:
+            contentLabel = attachmentLabel(of: message)
         }
 
         let readStatus: String
@@ -85,7 +69,53 @@ extension ChatView {
             readStatus = ""
         }
 
-        return "\(sender): \(contentLabel), \(time)\(readStatus)"
+        return "\(sender): \(quoteLabel(for: message))\(contentLabel), \(time)\(readStatus)\(marksLabel(for: message))"
+    }
+
+    /// What a reply answers, read before what it says.
+    private func quoteLabel(for message: Message) -> String {
+        guard let quote = viewModel?.original(answeredBy: message).map(quote(of:)) else { return "" }
+        return "\(languageManager.string("Replying to \(quote.author)")), \(quote.text). "
+    }
+
+    /// What shows under the bubble besides the time and receipt: that it was edited, and reactions.
+    private func marksLabel(for message: Message) -> String {
+        var marks: [String] = []
+        if message.isEdited {
+            marks.append(languageManager.string(LocalizedStringResource("Edited", comment: "Under a message whose text was changed after it was sent")))
+        }
+        let reactions = MessageReaction.list(message.reactions, readBy: nil)
+        if !reactions.isEmpty {
+            let spoken = reactions.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: " ")
+            marks.append(languageManager.string("Reaction: \(spoken)"))
+        }
+        return marks.map { ", \($0)" }.joined()
+    }
+
+    /// What an attachment is and, when it is known, what is in it.
+    func attachmentLabel(of message: Message) -> String {
+        switch message.messageType {
+        case .text:
+            return message.text
+        case .image:
+            return [languageManager.string(LocalizedStringResource("Photo", comment: "VoiceOver name for a photo message")), message.imageDescription]
+                .compactMap { $0 }
+                .joined(separator: ": ")
+        case .video:
+            return languageManager.string(LocalizedStringResource("Video", comment: "Names a video message or attachment"))
+        case .audio:
+            // The row's label replaces its children's, so the transcript has to be read out here.
+            return [languageManager.string("Audio message"), message.transcript]
+                .compactMap { $0 }
+                .joined(separator: ": ")
+        case .file:
+            let fileLabel = languageManager.string(LocalizedStringResource("File", comment: "Names a file message or attachment"))
+            return "\(fileLabel): \(message.fileName ?? fileLabel)"
+        case .deleted:
+            return languageManager.string("Deleted message")
+        case .location:
+            return languageManager.string(LocalizedStringResource("Location shared", comment: "VoiceOver name for a location message"))
+        }
     }
 
     func showReactionPicker(for message: Message) {
@@ -114,16 +144,19 @@ extension ChatView {
         return matches?.first?.url
     }
 
-    func addReaction(emoji: String, to message: Message) {
+    /// Reacts to a message with `emoji`, or takes the reaction back if the reader already did.
+    func toggleReaction(_ emoji: String, on message: Message) {
         guard let currentUserId = getCurrentUserId() else {
             helpersLogger.error("Cannot add reaction: no current user")
             return
         }
 
-        viewModel?.addReaction(emoji, to: message, from: currentUserId)
+        viewModel?.toggleReaction(emoji, on: message, from: currentUserId)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-        let announcement = languageManager.string("Added reaction \(emoji)")
+        let announcement = message.hasReaction(emoji, from: currentUserId)
+            ? languageManager.string("Added reaction \(emoji)")
+            : languageManager.string("Removed reaction \(emoji)")
         UIAccessibility.post(notification: .announcement, argument: announcement)
     }
 

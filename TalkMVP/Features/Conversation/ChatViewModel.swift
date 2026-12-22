@@ -41,6 +41,8 @@ class ChatViewModel: OpenChat {
     private var isLoadingMore = false
 
     // Dependencies injected via constructor (Dependency Inversion Principle)
+    /// Messages that loaded replies answer, further back than what is loaded.
+    private var olderAnsweredMessages: [UUID: Message] = [:]
     private let messageRepository: MessageRepositoryProtocol
     private let chatRoomRepository: ChatRoomRepositoryProtocol
     private let autoResponder: AutoResponding
@@ -136,6 +138,7 @@ class ChatViewModel: OpenChat {
             )
             messages = fetched
             hasMoreMessages = fetched.count == Self.pageSize
+            await loadAnsweredMessages()
             refreshReplySuggestions()
         } catch {
             vmLogger.error("Failed to load messages: \(error.localizedDescription, privacy: .public)")
@@ -160,8 +163,34 @@ class ChatViewModel: OpenChat {
             let unique = older.filter { !existingIds.contains($0.id) }
             messages = unique + messages
             hasMoreMessages = older.count == Self.pageSize
+            await loadAnsweredMessages()
         } catch {
             vmLogger.error("Failed to load more messages: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Replies
+
+    /// The message a reply answers, or nil for a message that isn't a reply or answers one that
+    /// has been deleted.
+    func original(answeredBy message: Message) -> Message? {
+        guard let id = message.replyToMessageId else { return nil }
+        return messages.first { $0.id == id } ?? olderAnsweredMessages[id]
+    }
+
+    /// Fetches the messages that loaded replies answer but that are further back than what is
+    /// loaded. Starts over each time, so one that has since been loaded is no longer kept here.
+    private func loadAnsweredMessages() async {
+        let missing = Set(messages.compactMap(\.replyToMessageId)).subtracting(messages.map(\.id))
+        guard !missing.isEmpty else {
+            olderAnsweredMessages = [:]
+            return
+        }
+        do {
+            let found = try await messageRepository.fetchMessages(withIDs: missing)
+            olderAnsweredMessages = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        } catch {
+            vmLogger.error("Failed to load answered messages: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -470,9 +499,14 @@ class ChatViewModel: OpenChat {
 
     // MARK: - Reactions & bookmarks
 
+    /// Adds the user's reaction, or takes it back if it is already there.
     @discardableResult
-    func addReaction(_ emoji: String, to message: Message, from userId: String) -> Task<Void, Never> {
-        message.addReaction(emoji, from: userId)
+    func toggleReaction(_ emoji: String, on message: Message, from userId: String) -> Task<Void, Never> {
+        if message.hasReaction(emoji, from: userId) {
+            message.removeReaction(emoji, from: userId)
+        } else {
+            message.addReaction(emoji, from: userId)
+        }
         return persist(message, failureLog: "reaction")
     }
 

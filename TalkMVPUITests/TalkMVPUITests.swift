@@ -436,6 +436,33 @@ final class TalkMVPUITests: XCTestCase {
     }
 
     @MainActor
+    func testAReplyQuotesTheTranslation() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments += ["-translationEnabled", "YES"]
+        app.launch()
+        signInWithTestMode()
+        tab("Chats").tap()
+        app.staticTexts["김민지"].firstMatch.tap()
+        let question = "다음 모임에도 오실 거예요?"
+        let translated = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'message_' AND label CONTAINS %@ AND label CONTAINS 'Translated'", question
+        )).firstMatch
+        XCTAssertTrue(translated.waitForExistence(timeout: 60))
+
+        translated.staticTexts[question].press(forDuration: 1.2)
+        let reply = app.buttons["Reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        XCTAssertTrue(app.staticTexts["Replying to 김민지"].waitForExistence(timeout: 5))
+        type("count me in\n", into: app.textFields.firstMatch)
+
+        let answer = message(containing: "count me in")
+        XCTAssertTrue(answer.waitForExistence(timeout: 10))
+        XCTAssertTrue(answer.label.contains("Replying to 김민지"), answer.label)
+        XCTAssertFalse(answer.label.contains(question), "quoted in the reader's language: \(answer.label)")
+    }
+
+    @MainActor
     func testTranslationTurnsOffForOneChat() throws {
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments += ["-translationEnabled", "YES"]
@@ -771,6 +798,47 @@ final class TalkMVPUITests: XCTestCase {
         if app.windows.firstMatch.frame.width < 600 {
             XCTAssertTrue(unread.waitForExistence(timeout: 10), "the chat list counts the answer")
         }
+    }
+
+    @MainActor
+    func testReactionsAndRepliesShowOnTheirMessages() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        // Without a client ID, signing in with Google could only fail.
+        XCTAssertTrue(app.buttons["Sign in with Apple"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Sign in with Google"].exists)
+        signInWithTestMode()
+        tab("Chats").tap()
+        app.staticTexts["Family Group"].firstMatch.tap()
+        sendAndWaitForTheAnswer("dinner at seven")
+        let mine = message(containing: "dinner at seven")
+
+        // A reaction shows under the bubble and is read out with the message.
+        mine.staticTexts["dinner at seven"].press(forDuration: 1.2)
+        let addReaction = app.buttons["Add Reaction"].firstMatch
+        XCTAssertTrue(addReaction.waitForExistence(timeout: 5))
+        addReaction.tap()
+        let heart = app.buttons["Reaction: ❤️"].firstMatch
+        XCTAssertTrue(heart.waitForExistence(timeout: 5))
+        heart.tap()
+        let chip = app.buttons["Remove reaction ❤️"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the reaction shows on the message")
+        XCTAssertTrue(message(containing: "Reaction: ❤️").exists)
+
+        // A reply carries what it answers.
+        mine.staticTexts["dinner at seven"].press(forDuration: 1.2)
+        let reply = app.buttons["Reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        XCTAssertTrue(app.staticTexts["Replying to Me"].waitForExistence(timeout: 5))
+        sendAndWaitForTheAnswer("make it eight")
+        let answer = message(containing: "make it eight")
+        XCTAssertTrue(answer.label.contains("Replying to Me, dinner at seven"), answer.label)
+        XCTAssertTrue(answer.staticTexts["dinner at seven"].exists, "the bubble quotes the message")
+
+        // Tapping the reader's own reaction takes it back.
+        chip.tap()
+        XCTAssertTrue(chip.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
