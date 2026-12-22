@@ -1027,6 +1027,40 @@ struct AuthManagerTests {
         #expect(old.ownerUserId == jordan)
     }
 
+    @Test("Test mode and a new account leave an existing account's old chats for it to come back to")
+    func unownedChatsWaitForTheirAccount() async throws {
+        let context = try makeContext()
+        let manager = makeManager(context)
+        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
+        let jordan = try #require(manager.currentUserID)
+        manager.signOut()
+        // As an earlier version left it, with everyone signed out.
+        let old = ChatRoom(name: "Old chat")
+        context.insert(old)
+        try context.save()
+
+        manager.startTestSession(displayName: "Tester", statusMessage: "Hi", friends: [])
+        #expect(manager.currentUserID != nil && old.ownerUserId == nil)
+        manager.signOut()
+        await manager.signUp(username: "sam", displayName: "Sam", email: "sam@example.com", password: "secret1")
+        #expect(manager.currentUserID != nil && old.ownerUserId == nil)
+        manager.signOut()
+
+        await manager.signIn(username: "jordan", password: "secret1")
+        #expect(old.ownerUserId == jordan)
+    }
+
+    @Test("With no real account on the device, the tester keeps its own old chats")
+    func testerKeepsItsOldChats() throws {
+        let context = try makeContext()
+        let old = ChatRoom(name: "Old chat")
+        context.insert(old)
+        try context.save()
+        let manager = makeManager(context)
+        manager.startTestSession(displayName: "Tester", statusMessage: "Hi", friends: [])
+        #expect(old.ownerUserId == manager.currentUserID)
+    }
+
     @Test("Deleting the account wipes local data and attachment files and ends the session")
     func deleteAccountWipesLocalData() async throws {
         let context = try makeContext()
