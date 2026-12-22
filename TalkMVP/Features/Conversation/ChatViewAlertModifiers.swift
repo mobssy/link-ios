@@ -56,7 +56,7 @@ struct LocationPermissionAlertModifier: ViewModifier {
             Button(languageManager.string("Cancel"), role: .cancel) {}
             Button(languageManager.string("Open Settings")) { openSettings() }
         } message: {
-            Text(languageManager.string("Location access is required for emergency calls. Please allow it in Settings."))
+            Text(languageManager.string("To share your location in a chat, allow location access in Settings."))
         }
     }
 }

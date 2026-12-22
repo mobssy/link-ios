@@ -257,22 +257,20 @@ extension ChatView {
     }
 
     func sendLocation() {
-        switch locationManager.authorizationStatus {
-        case .denied, .restricted:
-            showingLocationPermissionAlert = true
-        case .authorizedWhenInUse, .authorizedAlways:
-            if let location = locationManager.currentLocation {
+        Task {
+            switch await locationManager.currentLocation() {
+            case .located(let location):
                 viewModel?.sendLocationMessage(
                     latitude: location.coordinate.latitude,
                     longitude: location.coordinate.longitude
                 )
-            } else {
-                pendingLocationSend = true
-                locationManager.requestLocation()
+            case .denied:
+                showingLocationPermissionAlert = true
+            case .failed:
+                viewModel?.errorMessage = languageManager.string("Couldn't get your location. Please try again.")
+            case nil:
+                break // already being read
             }
-        default:
-            pendingLocationSend = true
-            locationManager.requestLocation()
         }
     }
 }

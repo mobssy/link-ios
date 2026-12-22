@@ -6,6 +6,7 @@
 //  Copyright © 2025–2026 David Song. All rights reserved.
 //
 
+import CoreLocation
 import Testing
 import AppIntents
 import AVFoundation
@@ -4094,5 +4095,76 @@ struct NewestMessageFollowerTests {
 
         let short = ConversationLayout(contentHeight: 200, containerHeight: 600, bottomInset: 80)
         #expect(short.distanceToEnd(atOffset: 0) < 0, "a chat that fits is at its end")
+    }
+}
+
+// MARK: - Location
+
+@Suite("Reading the location to share")
+@MainActor
+struct LocationManagerTests {
+    private final class FakeSource: LocationSource {
+        weak var delegate: (any CLLocationManagerDelegate)?
+        var authorizationStatus: CLAuthorizationStatus
+        private(set) var asked = 0
+        private(set) var reads = 0
+
+        init(_ status: CLAuthorizationStatus) { authorizationStatus = status }
+        func requestWhenInUseAuthorization() { asked += 1 }
+        func requestLocation() { reads += 1 }
+    }
+
+    private let system = CLLocationManager()
+
+    @Test("Nothing is read until the user shares, even when it is allowed")
+    func readsNothingOnItsOwn() {
+        let source = FakeSource(.authorizedWhenInUse)
+        let manager = LocationManager(source: source)
+        manager.locationManagerDidChangeAuthorization(system)
+        #expect(source.reads == 0)
+    }
+
+    @Test("Every share reads the location again")
+    func readsAfreshEachTime() async {
+        let source = FakeSource(.authorizedWhenInUse)
+        let manager = LocationManager(source: source)
+        for (index, latitude) in [37.5, 40.7].enumerated() {
+            async let reading = manager.currentLocation()
+            #expect(await eventually { source.reads == index + 1 })
+            manager.locationManager(system, didUpdateLocations: [CLLocation(latitude: latitude, longitude: 0)])
+            guard case .located(let location) = await reading else { Issue.record("no location"); return }
+            #expect(location.coordinate.latitude == latitude)
+        }
+    }
+
+    @Test("Permission is asked for first; allowing reads the location, refusing says so")
+    func asksForPermission() async {
+        for (answer, allowed) in [(CLAuthorizationStatus.authorizedWhenInUse, true), (.denied, false)] {
+            let source = FakeSource(.notDetermined)
+            let manager = LocationManager(source: source)
+            async let reading = manager.currentLocation()
+            #expect(await eventually { source.asked == 1 })
+            manager.locationManagerDidChangeAuthorization(system)
+            #expect(source.reads == 0, "not answered yet")
+            source.authorizationStatus = answer
+            manager.locationManagerDidChangeAuthorization(system)
+            if allowed { manager.locationManager(system, didUpdateLocations: [CLLocation(latitude: 1, longitude: 2)]) }
+            switch await reading {
+            case .located: #expect(allowed)
+            case .denied: #expect(!allowed)
+            default: Issue.record("unexpected reading")
+            }
+        }
+    }
+
+    @Test("A failed reading is reported, and a second share during one is ignored")
+    func failureAndOverlap() async {
+        let source = FakeSource(.authorizedWhenInUse)
+        let manager = LocationManager(source: source)
+        async let reading = manager.currentLocation()
+        #expect(await eventually { source.reads == 1 })
+        if await manager.currentLocation() != nil { Issue.record("a second reading started") }
+        manager.locationManager(system, didFailWithError: CLError(.locationUnknown))
+        guard case .failed = await reading else { Issue.record("expected a failure"); return }
     }
 }

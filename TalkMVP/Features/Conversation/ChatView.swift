@@ -106,7 +106,6 @@ struct ChatView: View {
 
     // MARK: - Location
     @State var locationManager = LocationManager()
-    @State var pendingLocationSend = false
 
     // MARK: - Moderation
     @State var showingReportAlert = false
@@ -524,14 +523,6 @@ struct ChatView: View {
                     onCancel: { showingSchedulePicker = false }
                 )
                 .environment(languageManager)
-            }
-            .onChange(of: locationManager.currentLocation) { _, location in
-                guard pendingLocationSend, let location else { return }
-                pendingLocationSend = false
-                viewModel?.sendLocationMessage(
-                    latitude: location.coordinate.latitude,
-                    longitude: location.coordinate.longitude
-                )
             }
             .task {
                 while !Task.isCancelled {

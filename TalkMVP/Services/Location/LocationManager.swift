@@ -1,6 +1,8 @@
 //
 //  LocationManager.swift
 //  TalkMVP
+//
+//  Reads where the device is, once, when the user shares it
 //  Copyright © 2025–2026 David Song. All rights reserved.
 //
 
@@ -10,51 +12,77 @@ import os
 
 private let locationLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TalkMVP", category: "LocationManager")
 
+/// What `LocationManager` needs of Core Location.
 @MainActor
-@Observable
-class LocationManager: NSObject, CLLocationManagerDelegate {
-    private let locationManager = CLLocationManager()
-    var currentLocation: CLLocation?
-    var authorizationStatus: CLAuthorizationStatus = .notDetermined
+protocol LocationSource: AnyObject {
+    var delegate: (any CLLocationManagerDelegate)? { get set }
+    var authorizationStatus: CLAuthorizationStatus { get }
+    func requestWhenInUseAuthorization()
+    func requestLocation()
+}
 
-    override init() {
-        super.init()
-        locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+extension CLLocationManager: LocationSource {}
+
+/// Reads the location only when asked, and fresh each time: opening a chat doesn't read it, and
+/// what is shared is where the user is now, not where they were when the chat was opened.
+@MainActor
+final class LocationManager: NSObject, CLLocationManagerDelegate {
+    enum Reading {
+        case located(CLLocation)
+        case denied
+        case failed
     }
 
-    func requestLocation() {
-        switch authorizationStatus {
-        case .notDetermined:
-            locationManager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse, .authorizedAlways:
-            locationManager.requestLocation()
-        case .denied, .restricted:
-            locationLogger.info("위치 권한이 거부되었습니다")
-        @unknown default:
-            break
+    private let source: LocationSource
+    private var waiting: CheckedContinuation<Reading, Never>?
+
+    init(source: LocationSource = CLLocationManager()) {
+        self.source = source
+        super.init()
+        source.delegate = self
+    }
+
+    /// Where the user is, asking for permission first if they haven't been asked. Nil when a
+    /// reading is already under way.
+    func currentLocation() async -> Reading? {
+        guard waiting == nil else { return nil }
+        return await withCheckedContinuation { continuation in
+            waiting = continuation
+            switch source.authorizationStatus {
+            case .notDetermined: source.requestWhenInUseAuthorization()
+            default: readIfAllowed()
+            }
         }
     }
 
+    private func readIfAllowed() {
+        switch source.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways: source.requestLocation()
+        case .denied, .restricted: finish(.denied)
+        case .notDetermined: break // still being asked
+        @unknown default: finish(.failed)
+        }
+    }
+
+    private func finish(_ reading: Reading) {
+        waiting?.resume(returning: reading)
+        waiting = nil
+    }
+
+    // CLLocationManager calls back on the thread that made it, the main one here.
+
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        // CLLocationManager calls back on the thread that made it, the main one here.
         guard let location = locations.last else { return }
-        currentLocation = location
+        finish(.located(location))
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        locationLogger.error("위치 정보 가져오기 실패: \(error.localizedDescription, privacy: .public)")
+        locationLogger.error("Failed to read the location: \(error.localizedDescription, privacy: .public)")
+        finish(.failed)
     }
 
+    /// Also called when the manager is made, when nobody is waiting for a location.
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        authorizationStatus = status
-
-        switch status {
-        case .authorizedWhenInUse, .authorizedAlways:
-            locationManager.requestLocation()
-        default:
-            break
-        }
+        if waiting != nil { readIfAllowed() }
     }
 }
