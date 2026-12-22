@@ -38,7 +38,6 @@ struct NewestMessageFollower: Equatable {
     }
 }
 
-/// The measurements that move the end of a conversation when they change.
 /// The last message of a chat, as `NewestMessageFollower` compares it with the one before.
 struct NewestMessage: Equatable {
     let id: UUID
@@ -46,9 +45,12 @@ struct NewestMessage: Equatable {
     let isFromCurrentUser: Bool
 }
 
+/// The measurements that move the end of a conversation when they change.
 nonisolated struct ConversationLayout: Equatable {
     let contentHeight: CGFloat
+    /// What shows between the bars: the insets are already left out of it.
     let containerHeight: CGFloat
+    let topInset: CGFloat
     let bottomInset: CGFloat
 }
 
@@ -57,13 +59,15 @@ nonisolated extension ConversationLayout {
         self.init(
             contentHeight: geometry.contentSize.height,
             containerHeight: geometry.containerSize.height,
+            topInset: geometry.contentInsets.top,
             bottomInset: geometry.contentInsets.bottom
         )
     }
 
     /// How much of the conversation is still below what shows above the message field;
-    /// zero or less at the end.
+    /// zero or less at the end. The offset counts from under the top bar, so a chat at its very
+    /// top is at minus `topInset`.
     func distanceToEnd(atOffset offset: CGFloat) -> CGFloat {
-        contentHeight + bottomInset - containerHeight - offset
+        contentHeight - containerHeight - topInset - offset
     }
 }

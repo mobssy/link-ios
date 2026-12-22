@@ -4487,14 +4487,21 @@ struct NewestMessageFollowerTests {
         #expect(!follower.isFollowing)
     }
 
-    @Test("The distance to the end counts what the message field covers")
-    func distanceCountsTheBottomInset() {
-        let layout = ConversationLayout(contentHeight: 1000, containerHeight: 600, bottomInset: 80)
-        #expect(layout.distanceToEnd(atOffset: 480) == 0)
-        #expect(layout.distanceToEnd(atOffset: 400) == 80)
+    @Test("At its end a chat has nothing left to scroll, whatever covers its top and bottom", arguments: [
+        // Measured at the end of a chat: on an iPhone upright and sideways, and on an iPad.
+        (ConversationLayout(contentHeight: 745, containerHeight: 624, topInset: 116, bottomInset: 134), CGFloat(5)),
+        (ConversationLayout(contentHeight: 545, containerHeight: 250, topInset: 78, bottomInset: 74), CGFloat(217)),
+        (ConversationLayout(contentHeight: 572, containerHeight: 539.5, topInset: 64, bottomInset: 120.5), CGFloat(-31.5))
+    ])
+    func nothingLeftAtTheEnd(layout: ConversationLayout, offset: CGFloat) {
+        #expect(layout.distanceToEnd(atOffset: offset) == 0)
+        #expect(layout.distanceToEnd(atOffset: offset - 80) == 80)
+    }
 
-        let short = ConversationLayout(contentHeight: 200, containerHeight: 600, bottomInset: 80)
-        #expect(short.distanceToEnd(atOffset: 0) < 0, "a chat that fits is at its end")
+    @Test("A chat that fits the screen is at its end")
+    func shortChatIsAtItsEnd() {
+        let short = ConversationLayout(contentHeight: 548, containerHeight: 586, topInset: 64, bottomInset: 74)
+        #expect(short.distanceToEnd(atOffset: -64) < 0)
     }
 
     private func message(_ seconds: Double, mine: Bool = false) -> NewestMessage {
