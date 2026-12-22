@@ -2171,6 +2171,37 @@ private struct FixedSuggester: ReplySuggesting {
     func suggestions(for conversation: [SummaryMessage]) async -> [String] { replies }
 }
 
+@Suite("Delayed reply suggestions")
+struct DelayedReplySuggesterTests {
+    @Test("Suggestions are held back only when the launch arguments ask for it")
+    func delayComesFromDefaults() throws {
+        let name = "DelayedReplySuggesterTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        #expect(DelayedReplySuggester.wrapping(FixedSuggester(), defaults: defaults) is FixedSuggester)
+        defaults.set("10", forKey: DelayedReplySuggester.delayKey)
+        let delayed = try #require(DelayedReplySuggester.wrapping(FixedSuggester(), defaults: defaults) as? DelayedReplySuggester)
+        #expect(delayed.delay == .seconds(10))
+    }
+
+    @Test("The suggestions arrive unchanged after the delay")
+    func suggestionsPassThrough() async {
+        let suggester = DelayedReplySuggester(base: FixedSuggester(replies: ["Sure"]), delay: .milliseconds(50))
+        let start = ContinuousClock.now
+        #expect(await suggester.suggestions(for: []) == ["Sure"])
+        #expect(ContinuousClock.now - start >= .milliseconds(50))
+    }
+
+    @Test("A cancelled request returns nothing")
+    func cancelledRequestIsEmpty() async {
+        let suggester = DelayedReplySuggester(base: FixedSuggester(replies: ["Sure"]), delay: .seconds(60))
+        let request = Task { await suggester.suggestions(for: []) }
+        request.cancel()
+        #expect(await request.value.isEmpty)
+    }
+}
+
 /// Waits for state a view model updates from its own tasks, such as the load it starts on init.
 @MainActor
 private func eventually(within timeout: Duration = .seconds(2), _ condition: () -> Bool) async -> Bool {

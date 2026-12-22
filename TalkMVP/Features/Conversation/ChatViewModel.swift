@@ -89,11 +89,17 @@ class ChatViewModel {
 
     // Convenience initializer for existing code (backward compatibility)
     convenience init(modelContext: ModelContext, chatRoom: ChatRoom, chatService: ChatServiceProtocol? = nil) {
+        #if DEBUG
+        let replySuggester = DelayedReplySuggester.wrapping(OnDeviceReplySuggester())
+        #else
+        let replySuggester = OnDeviceReplySuggester()
+        #endif
         self.init(
             messageRepository: LocalMessageRepository(modelContext: modelContext),
             chatRoomRepository: LocalChatRoomRepository(modelContext: modelContext),
             chatRoom: chatRoom,
-            chatService: chatService
+            chatService: chatService,
+            replySuggester: replySuggester
         )
     }
 
