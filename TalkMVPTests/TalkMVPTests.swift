@@ -3641,6 +3641,25 @@ struct ChatBackgroundAppearanceTests {
         #expect(ChatBackgroundAppearance.colorScheme(imageData: photo(.black)) == .dark)
         #expect(ChatBackgroundAppearance.colorScheme(imageData: Data([1, 2, 3])) == nil)
     }
+
+    @Test("A message is translated only when it is clearly in another language than the reader's", arguments: [
+        ("好的，明天十点见。", "zh-Hans", false), ("好的，明天十点见。", "zh-Hant", true), ("好的，明天十点见。", "ko", true),
+        ("好的，明天十點見。", "zh-Hant", false), ("好的，明天十點見。", "zh-Hans", true),
+        ("好的", "zh-Hans", false), ("好的", "zh-Hant", false),
+        ("내일 봐요", "en", true), ("내일 봐요", "ko", false),
+        ("Hola", "en", true), ("Ciao, come stai? Ci vediamo domani", "en", true), ("See you at 7", "en", false),
+        ("ok", "ko", false), ("👍", "en", false),
+    ])
+    func needsTranslation(text: String, reader: String, expected: Bool) {
+        #expect(ConversationLanguage.needsTranslation(text, into: reader) == expected)
+    }
+
+    @Test("The model is told a language's name however its code is written", arguments: [
+        ("zh-Hans", "Chinese (Simplified)"), ("zh-hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)"), ("ko", "Korean")
+    ])
+    func languageNames(code: String, name: String) {
+        #expect(TranslationLanguage.name(for: code) == name)
+    }
 }
 
 // MARK: - App localization

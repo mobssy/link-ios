@@ -68,7 +68,7 @@ nonisolated struct SystemTranslator: MessageTranslating {
 /// languages.
 nonisolated enum TranslationLanguage {
     static func name(for code: String) -> String {
-        switch code {
+        switch normalizedCode(code) {
         case "en": return "English"
         case "ko": return "Korean"
         case "ja": return "Japanese"
