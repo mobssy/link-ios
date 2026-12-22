@@ -1064,12 +1064,10 @@ struct AuthManagerTests {
         #expect(old.ownerUserId == manager.currentUserID)
     }
 
-    @Test("Deleting the account wipes local data and attachment files and ends the session")
-    func deleteAccountWipesLocalData() async throws {
-        let context = try makeContext()
-        let manager = makeManager(context)
-        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
-        let room = ChatRoom(name: "Room")
+    /// A chat of `user`'s with a text message and a file.
+    /// - Returns: The chat and where its file is stored.
+    private func addChat(of user: User, to context: ModelContext) throws -> (room: ChatRoom, filePath: String) {
+        let room = ChatRoom(name: "Room", ownerUserId: user.id.uuidString)
         context.insert(room)
         context.insert(Message(text: "hi", isFromCurrentUser: true, chatRoomId: room.id.uuidString))
         let filePath = try attachmentFiles.save(Data("doc".utf8), fileExtension: "pdf")
@@ -1077,15 +1075,61 @@ struct AuthManagerTests {
         fileMessage.fileURL = filePath
         context.insert(fileMessage)
         try context.save()
+        return (room, filePath)
+    }
+
+    @Test("Deleting the only account leaves nothing of it and ends the session")
+    func deleteAccountLeavesNothing() async throws {
+        let context = try makeContext()
+        let manager = makeManager(context)
+        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
+        let jordan = try #require(manager.currentUser)
+        let jordanID = jordan.id
+        let (room, filePath) = try addChat(of: jordan, to: context)
+        let roomID = room.id
+        ClosedFriendBanners.close(roomID)
 
         await manager.deleteAccount()
 
         #expect(!FileManager.default.fileExists(atPath: filePath))
         #expect(manager.isAuthenticated == false)
+        #expect(!passwords.verifyPassword("secret1", for: jordanID))
+        #expect(!ClosedFriendBanners.contains(roomID))
         #expect(try context.fetchCount(FetchDescriptor<User>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<Friendship>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<ChatRoom>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<Message>()) == 0)
+    }
+
+    @Test("Deleting an account leaves the other accounts on the device as they were")
+    func deleteAccountKeepsOtherAccounts() async throws {
+        let context = try makeContext()
+        let manager = makeManager(context)
+        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
+        let jordan = try #require(manager.currentUser)
+        let jordanID = jordan.id.uuidString
+        let (kept, keptFile) = try addChat(of: jordan, to: context)
+        let keptID = kept.id.uuidString
+        let jordansFriends = try context.fetchCount(FetchDescriptor<Friendship>(predicate: #Predicate { $0.ownerUserId == jordanID }))
+        #expect(jordansFriends > 0)
+        manager.signOut()
+
+        await manager.signUp(username: "sam", displayName: "Sam", email: "sam@example.com", password: "other22")
+        let (_, deletedFile) = try addChat(of: try #require(manager.currentUser), to: context)
+        await manager.deleteAccount()
+
+        #expect(manager.isAuthenticated == false)
+        #expect(!FileManager.default.fileExists(atPath: deletedFile))
+        #expect(FileManager.default.fileExists(atPath: keptFile))
+        #expect(try context.fetch(FetchDescriptor<User>()).map(\.username) == ["jordan"])
+        #expect(try context.fetch(FetchDescriptor<ChatRoom>()).map(\.id.uuidString) == [keptID])
+        let messages = try context.fetch(FetchDescriptor<Message>())
+        #expect(messages.count == 2 && messages.allSatisfy { $0.chatRoomId == keptID })
+        let friendships = try context.fetch(FetchDescriptor<Friendship>())
+        #expect(friendships.count == jordansFriends && friendships.allSatisfy { $0.ownerUserId == jordanID })
+
+        await manager.signIn(username: "jordan", password: "secret1")
+        #expect(manager.currentUser?.username == "jordan", "the other password still works")
     }
 }
 
@@ -3469,11 +3513,11 @@ struct PasswordHasherTests {
         #expect(PasswordHasher.constantTimeEqual(lhs, rhs) == equal)
     }
 
-    @Test("The Keychain store keeps a hash per account and forgets them all on wipe")
+    @Test("The Keychain store keeps a hash per account and forgets only the one removed")
     func keychainStore() throws {
         let store = KeychainPasswordStore(service: "TalkMVPTests-\(UUID().uuidString)", hasher: hasher)
-        defer { store.removeAllPasswords() }
         let jordan = UUID(), sam = UUID()
+        defer { [jordan, sam].forEach(store.removePassword(for:)) }
         try store.setPassword("secret1", for: jordan)
         try store.setPassword("other22", for: sam)
         try store.setPassword("changed", for: jordan)
@@ -3483,18 +3527,22 @@ struct PasswordHasherTests {
         #expect(store.verifyPassword("other22", for: sam))
         #expect(!store.verifyPassword("other22", for: UUID()))
 
-        store.removeAllPasswords()
+        store.removePassword(for: sam)
         #expect(!store.verifyPassword("other22", for: sam))
+        #expect(store.verifyPassword("changed", for: jordan))
     }
 
-    @Test("The store forgets every password when the data is wiped")
-    func storeRemovesAll() throws {
+    @Test("The in-memory store forgets only the password removed")
+    func storeRemovesOne() throws {
         let store = InMemoryPasswordStore(hasher: hasher)
-        let id = UUID()
-        try store.setPassword("secret1", for: id)
-        #expect(store.verifyPassword("secret1", for: id))
-        store.removeAllPasswords()
-        #expect(!store.verifyPassword("secret1", for: id))
+        let removed = UUID(), kept = UUID()
+        try store.setPassword("secret1", for: removed)
+        try store.setPassword("other22", for: kept)
+
+        store.removePassword(for: removed)
+
+        #expect(!store.verifyPassword("secret1", for: removed))
+        #expect(store.verifyPassword("other22", for: kept))
     }
 }
 
@@ -3675,6 +3723,10 @@ struct FriendBannerTests {
         #expect(!ClosedFriendBanners.contains(other, in: defaults))
         #expect(defaults.stringArray(forKey: ClosedFriendBanners.key) == [room.uuidString])
         #expect(FriendBanner(isGroup: false, standing: .stranger, isBlocked: false, closed: true) == .none)
+
+        ClosedFriendBanners.close(other, in: defaults)
+        ClosedFriendBanners.forget([room], in: defaults)
+        #expect(defaults.stringArray(forKey: ClosedFriendBanners.key) == [other.uuidString], "a deleted chat's is forgotten")
     }
 
     @Test("A room with members, a group icon or an organization is a group, even before anyone joins")

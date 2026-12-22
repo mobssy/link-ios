@@ -75,14 +75,7 @@ enum TestAccount {
     static func removeAll(except keep: User?, in context: ModelContext) throws -> Int {
         let extras = try all(in: context).filter { $0.id != keep?.id }
         guard !extras.isEmpty else { return 0 }
-        let ids = Set(extras.map(\.id.uuidString))
-        for friendship in try context.fetch(FetchDescriptor<Friendship>())
-        where ids.contains(friendship.ownerUserId) || ids.contains(friendship.userId) || ids.contains(friendship.friendId) {
-            context.delete(friendship)
-        }
-        for room in try context.fetch(FetchDescriptor<ChatRoom>()) where room.ownerUserId.map(ids.contains) ?? false {
-            context.delete(room)
-        }
+        try AccountRecords.delete(of: Set(extras.map(\.id.uuidString)), in: context)
         extras.forEach(context.delete)
         return extras.count
     }

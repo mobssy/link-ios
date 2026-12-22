@@ -62,7 +62,7 @@ nonisolated protocol PasswordStoring: Sendable {
     func setPassword(_ password: String, for accountID: UUID) throws
     /// False for a wrong password and for an account with no password stored.
     func verifyPassword(_ password: String, for accountID: UUID) -> Bool
-    func removeAllPasswords()
+    func removePassword(for accountID: UUID)
 }
 
 nonisolated enum PasswordStoreError: Error {
@@ -103,11 +103,8 @@ nonisolated struct KeychainPasswordStore: PasswordStoring {
         return hasher.verify(password, against: stored)
     }
 
-    func removeAllPasswords() {
-        SecItemDelete([
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service
-        ] as CFDictionary)
+    func removePassword(for accountID: UUID) {
+        SecItemDelete(baseQuery(for: accountID) as CFDictionary)
     }
 
     private func baseQuery(for accountID: UUID) -> [String: Any] {
@@ -139,7 +136,7 @@ nonisolated final class InMemoryPasswordStore: PasswordStoring, @unchecked Senda
         return hasher.verify(password, against: stored)
     }
 
-    func removeAllPasswords() {
-        lock.withLock { hashes.removeAll() }
+    func removePassword(for accountID: UUID) {
+        lock.withLock { hashes[accountID] = nil }
     }
 }
