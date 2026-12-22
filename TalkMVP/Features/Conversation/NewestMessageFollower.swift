@@ -15,6 +15,16 @@ struct NewestMessageFollower: Equatable {
     /// True while the newest message is what the user is looking at. A chat opens there.
     private(set) var isFollowing = true
 
+    /// Whether the chat scrolls down now that `new` is its newest message. The user's own message
+    /// always shows; one from the other side only when they are at the end already. Older
+    /// messages loading above, or the newest one being deleted, moves nothing.
+    func shouldShow(_ new: NewestMessage?, after old: NewestMessage?) -> Bool {
+        guard let new else { return false }
+        guard let old else { return isFollowing }
+        guard new.id != old.id, new.timestamp >= old.timestamp else { return false }
+        return new.isFromCurrentUser || isFollowing
+    }
+
     /// The user's finger decides: no following during a scroll, and after it only at the end.
     mutating func scrollPhaseChanged(to phase: ScrollPhase, distanceToEnd: CGFloat) {
         switch phase {
@@ -29,6 +39,13 @@ struct NewestMessageFollower: Equatable {
 }
 
 /// The measurements that move the end of a conversation when they change.
+/// The last message of a chat, as `NewestMessageFollower` compares it with the one before.
+struct NewestMessage: Equatable {
+    let id: UUID
+    let timestamp: Date
+    let isFromCurrentUser: Bool
+}
+
 nonisolated struct ConversationLayout: Equatable {
     let contentHeight: CGFloat
     let containerHeight: CGFloat

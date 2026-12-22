@@ -78,11 +78,13 @@ extension ChatView {
         .accessibilityLabel(languageManager.string(LocalizedStringResource("Messages", comment: "VoiceOver name for the list of messages in a chat")))
         .accessibilityHint(languageManager.string("Scroll up and down to review messages"))
         .accessibilityIdentifier("messagesScrollView")
-        .onChange(of: viewModel.messages.count) { _, _ in
-            scrollToNewest()
+        .onChange(of: viewModel.newestMessage) { old, new in
+            if newestMessageFollower.shouldShow(new, after: old) {
+                scrollToNewest()
+            }
         }
         .onChange(of: viewModel.otherUserTyping) { _, isTyping in
-            if isTyping {
+            if isTyping && newestMessageFollower.isFollowing {
                 scrollToNewest()
             }
         }

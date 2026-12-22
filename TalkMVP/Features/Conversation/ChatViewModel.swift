@@ -18,6 +18,10 @@ private let vmLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TalkMV
 @Observable
 class ChatViewModel {
     var messages: [Message] = []
+    /// The last message, for the conversation to notice a new one by.
+    var newestMessage: NewestMessage? {
+        messages.last.map { NewestMessage(id: $0.id, timestamp: $0.timestamp, isFromCurrentUser: $0.isFromCurrentUser) }
+    }
     var newMessageText: String = ""
     var otherUserTyping = false
     var replyingToMessage: Message?

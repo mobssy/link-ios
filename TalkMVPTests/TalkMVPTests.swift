@@ -4096,6 +4096,31 @@ struct NewestMessageFollowerTests {
         let short = ConversationLayout(contentHeight: 200, containerHeight: 600, bottomInset: 80)
         #expect(short.distanceToEnd(atOffset: 0) < 0, "a chat that fits is at its end")
     }
+
+    private func message(_ seconds: Double, mine: Bool = false) -> NewestMessage {
+        NewestMessage(id: UUID(), timestamp: Date(timeIntervalSince1970: seconds), isFromCurrentUser: mine)
+    }
+
+    @Test("A new message scrolls the chat only for a reader at the end, or when it is their own")
+    func newMessagesScroll() {
+        var follower = NewestMessageFollower()
+        let last = message(100)
+        #expect(follower.shouldShow(last, after: nil), "the chat has just loaded")
+        #expect(follower.shouldShow(message(200), after: last))
+
+        follower.scrollPhaseChanged(to: .interacting, distanceToEnd: 900)
+        #expect(!follower.shouldShow(message(200), after: last))
+        #expect(follower.shouldShow(message(200, mine: true), after: last))
+    }
+
+    @Test("Older messages loading, or the newest one going away, doesn't scroll the chat")
+    func otherChangesDontScroll() {
+        let follower = NewestMessageFollower()
+        let last = message(100, mine: true)
+        #expect(!follower.shouldShow(last, after: last))
+        #expect(!follower.shouldShow(message(50, mine: true), after: last))
+        #expect(!follower.shouldShow(nil, after: last))
+    }
 }
 
 // MARK: - Location
