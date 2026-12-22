@@ -129,7 +129,7 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
     }
 
     func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws -> LimitedChange {
-        guard isFavorite != friendship.isFavorite else { return .changed }
+        guard isFavorite != friendship.isFavorite else { return .applied }
         if isFavorite {
             let owner = friendship.ownerUserId
             let favorites = try modelContext.fetchCount(FetchDescriptor<Friendship>(
@@ -139,7 +139,7 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
         }
         friendship.isFavorite = isFavorite
         try save("change a favorite")
-        return .changed
+        return .applied
     }
 
     func setNotificationsEnabled(_ isEnabled: Bool, of friendship: Friendship) throws {

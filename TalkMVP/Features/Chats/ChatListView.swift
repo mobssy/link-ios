@@ -35,7 +35,8 @@ struct ChatListView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppRouter.self) private var router
     @Environment(LanguageManager.self) private var languageManager
-    @Query(sort: \ChatRoom.timestamp, order: .reverse) private var chatRooms: [ChatRoom]
+    // Ordered by `ChatRoom.listOrder` in `filteredChatRooms`.
+    @Query private var chatRooms: [ChatRoom]
     @State private var searchText = ""
     /// The open conversation. Kept as an id so a room deleted while open simply resolves
     /// to nothing instead of leaving a dangling model in the detail column.
@@ -59,9 +60,10 @@ struct ChatListView: View {
     }
 
     var filteredChatRooms: [ChatRoom] {
-        let rooms = ChatListOrder.sorted(chatRooms)
-        guard !searchText.isEmpty else { return rooms }
-        return rooms.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        let matching = searchText.isEmpty
+            ? chatRooms
+            : chatRooms.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        return ChatRoom.listOrder(matching)
     }
 
     private var selectedRoom: ChatRoom? {
@@ -83,17 +85,11 @@ struct ChatListView: View {
                     // A swipe to the right pins or unpins; the menu offers the same, for
                     // VoiceOver and for anyone who doesn't swipe.
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button {
-                            togglePin(room)
-                        } label: {
-                            Label(pinTitle(for: room), systemImage: room.isPinned ? "pin.slash.fill" : "pin.fill")
-                        }
-                        .tint(.appPrimaryStrong)
+                        pinButton(for: room, filled: true)
+                            .tint(.appPrimaryStrong)
                     }
                     .contextMenu {
-                        Button(pinTitle(for: room), systemImage: room.isPinned ? "pin.slash" : "pin") {
-                            togglePin(room)
-                        }
+                        pinButton(for: room, filled: false)
                     }
                 }
                 .onDelete(perform: deleteChatRooms)
@@ -133,14 +129,11 @@ struct ChatListView: View {
                 .screenCentered()
             }
         }
-        .alert(
-            languageManager.string(LocalizedStringResource("You can pin up to 3 chats", comment: "Alert title when the user tries to pin a fourth chat.")),
+        .limitAlert(
+            LocalizedStringResource("You can pin up to 3 chats", comment: "Alert title when the user tries to pin a fourth chat."),
+            message: LocalizedStringResource("Unpin another chat first.", comment: "Alert message: a chat has to be unpinned before another can be pinned."),
             isPresented: $showingPinLimit
-        ) {
-            Button(languageManager.string("OK"), role: .cancel) {}
-        } message: {
-            Text(languageManager.string(LocalizedStringResource("Unpin another chat first.", comment: "Alert message: a chat has to be unpinned before another can be pinned.")))
-        }
+        )
         .onAppear {
             chatService.modelContext = modelContext
             createSampleDataIfNeeded()
@@ -154,10 +147,15 @@ struct ChatListView: View {
         }
     }
 
-    private func pinTitle(for room: ChatRoom) -> String {
-        room.isPinned
+    /// Pin or Unpin, for the swipe (filled icon, on a colored button) and the menu.
+    private func pinButton(for room: ChatRoom, filled: Bool) -> some View {
+        let title = room.isPinned
             ? languageManager.string(LocalizedStringResource("Unpin", comment: "Unpins a chat from the top of the chat list."))
             : languageManager.string(LocalizedStringResource("Pin", comment: "Pins a chat to the top of the chat list."))
+        let icon = (room.isPinned ? "pin.slash" : "pin") + (filled ? ".fill" : "")
+        return Button(title, systemImage: icon) {
+            togglePin(room)
+        }
     }
 
     private func togglePin(_ room: ChatRoom) {

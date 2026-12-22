@@ -31,6 +31,14 @@ class ChatRoom {
     var pinnedAt: Date?
     var isPinned: Bool { pinnedAt != nil }
 
+    /// The order of the chat list: pinned chats first, in the order they were pinned, so they
+    /// keep their places as messages arrive; then every other chat, most recent first.
+    static func listOrder(_ rooms: [ChatRoom]) -> [ChatRoom] {
+        let pinned = rooms.filter(\.isPinned).sorted { ($0.pinnedAt ?? .distantPast) < ($1.pinnedAt ?? .distantPast) }
+        let others = rooms.filter { !$0.isPinned }.sorted { $0.timestamp > $1.timestamp }
+        return pinned + others
+    }
+
     // MARK: - 사라지는 메시지 설정
     var disappearingDuration: Int = 0  // 0=off, 60=1분, 3600=1시간, 86400=1일
 
