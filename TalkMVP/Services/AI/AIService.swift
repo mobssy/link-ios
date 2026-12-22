@@ -40,10 +40,11 @@ nonisolated struct SummaryMessage: Sendable, Equatable {
 
 extension SummaryMessage {
     /// What has been said in a chat, for the AI features to read: messages still scheduled
-    /// haven't been, so they are left out.
+    /// haven't been, so they are left out, and so are disappearing ones whose time is up. Those
+    /// are only deleted once their chat is opened, which Siri doesn't do.
     @MainActor
     static func conversation(_ messages: some Sequence<Message>) -> [SummaryMessage] {
-        messages.filter { !$0.isPendingScheduled }.map(SummaryMessage.init)
+        messages.filter { !$0.isPendingScheduled && !$0.hasExpired() }.map(SummaryMessage.init)
     }
 
     @MainActor

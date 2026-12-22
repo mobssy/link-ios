@@ -1613,6 +1613,53 @@ struct ChatIntentActionsTests {
         #expect(summary == "Dinner plans.\n\nDecisions\n• Saturday at 7")
     }
 
+    /// A disappearing message sent `age` seconds ago, gone after 60.
+    private func addDisappearing(_ text: String, age: TimeInterval) throws -> Message {
+        let message = Message(text: text, isFromCurrentUser: false, sender: "Ana", chatRoomId: room.id.uuidString)
+        message.isDisappearing = true
+        message.disappearAfterSeconds = 60
+        message.timestamp = Date().addingTimeInterval(-age)
+        context.insert(message)
+        try context.save()
+        return message
+    }
+
+    @Test("Siri can't look up, sum up or answer from a disappearing message whose time is up")
+    func expiredMessagesAreOutOfReach() async throws {
+        try signIn()
+        let expired = try addDisappearing("The door code is 4821", age: 61)
+        let current = try addDisappearing("See you at 7", age: 5)
+        var summarized: [String] = [], previewed: [String] = []
+        let actions = ChatIntentActions(
+            context: context,
+            isAppLocked: { false },
+            summarize: { messages, _ in summarized = messages.map(\.text); return "" },
+            previewReply: { text, _, recent in
+                previewed = recent.map(\.text)
+                return ReplyPreview(text: text, senderLanguage: "en", lines: [])
+            }
+        )
+
+        #expect(try actions.messages(ids: [expired.id, current.id]).map(\.message.id) == [current.id])
+        _ = try await actions.summary(of: room.id, language: "en")
+        _ = try await actions.preview("Ok", for: room.id)
+        #expect(summarized == ["See you at 7"])
+        #expect(previewed == ["See you at 7"])
+    }
+
+    @Test("Siri gets no last message from a disappearing one, even with the chat's timer off by now")
+    func disappearingLastMessageStaysOut() throws {
+        _ = try addDisappearing("The door code is 4821", age: 61)
+        room.lastMessage = "The door code is 4821"
+        #expect(room.disappearingDuration == 0)
+        #expect(ChatConversationEntity(room).previewText.characters.isEmpty)
+
+        context.insert(Message(text: "Thanks!", isFromCurrentUser: true, chatRoomId: room.id.uuidString))
+        room.lastMessage = "Thanks!"
+        try context.save()
+        #expect(String(ChatConversationEntity(room).previewText.characters) == "Thanks!")
+    }
+
     @Test("A summary is in the language Siri speaks", arguments: [
         (["ko-KR"], "ko"), (["ja-JP"], "ja"), (["zh-Hans-CN"], "zh-Hans"), (["zh-Hant-TW"], "zh-Hant"),
         (["es-ES"], "es"), (["fr-FR"], "en"), ([], "en"),
