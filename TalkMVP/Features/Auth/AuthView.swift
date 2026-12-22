@@ -164,19 +164,22 @@ struct AuthView<Footer: View>: View {
 
             // 로그인/회원가입 버튼
             Button(action: handleAuth) {
-                if authManager.isLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .onAppPrimary))
-                } else {
-                    Text(isSignUp ? languageManager.string("Sign Up") : languageManager.string("Sign In"))
-                        .fontWeight(.semibold)
+                // The shape is part of the label, so the whole button takes a tap, not just its text.
+                Group {
+                    if authManager.isLoading {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .onAppPrimary))
+                    } else {
+                        Text(isSignUp ? languageManager.string("Sign Up") : languageManager.string("Sign In"))
+                            .fontWeight(.semibold)
+                    }
                 }
+                .frame(maxWidth: 360)
+                .frame(height: 50)
+                .background(Color.appPrimary)
+                .foregroundStyle(.onAppPrimary)
+                .clipShape(.rect(cornerRadius: 25))
             }
-            .frame(maxWidth: 360)
-            .frame(height: 50)
-            .background(Color.appPrimary)
-            .foregroundStyle(.onAppPrimary)
-            .clipShape(.rect(cornerRadius: 25))
             .disabled(authManager.isLoading || !isFormValid)
 
             // SSO 버튼 (로그인 화면에서만)
