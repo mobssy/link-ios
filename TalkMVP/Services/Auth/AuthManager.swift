@@ -21,6 +21,9 @@ private let authLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Talk
 @Observable
 class AuthManager {
     private(set) var currentUser: User?
+    /// The signed-in account's id, by which its chats and friends are found. Kept apart from
+    /// `currentUser` so it can still be read while a deleted account's record is on its way out.
+    private(set) var currentUserID: String?
     private(set) var isLoading = false
     var errorMessage: String?
 
@@ -59,10 +62,32 @@ class AuthManager {
         )
         descriptor.fetchLimit = 1
         do {
-            currentUser = try modelContext.fetch(descriptor).first
+            guard let user = try modelContext.fetch(descriptor).first else { return }
+            try adoptUnownedChatRooms(for: user)
+            if modelContext.hasChanges { try modelContext.save() }
+            publish(user)
         } catch {
             authLogger.error("Failed to restore session: \(error.localizedDescription, privacy: .public)")
-            currentUser = nil
+        }
+    }
+
+    private func publish(_ user: User?) {
+        currentUserID = user?.id.uuidString
+        currentUser = user
+    }
+
+    /// Chats saved before they had owners were shown to every account on the device. They go to
+    /// the first account to use the app from then on that could have written them, so nobody's
+    /// chats disappear: while the device has a real account, neither the tester, whose chats are
+    /// deleted with it, nor an account made just now takes them. Does not save.
+    private func adoptUnownedChatRooms(for user: User, isNew: Bool = false) throws {
+        if isNew || TestAccount.isTester(user) {
+            let userID = user.id
+            let others = try modelContext.fetch(FetchDescriptor<User>(predicate: #Predicate { $0.id != userID }))
+            guard others.allSatisfy(TestAccount.isTester) else { return }
+        }
+        for room in try modelContext.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.ownerUserId == nil })) {
+            room.ownerUserId = user.id.uuidString
         }
     }
 
@@ -106,7 +131,7 @@ class AuthManager {
             let accountID = newUser.id
             try await Task.detached { try store.setPassword(password, for: accountID) }.value
             modelContext.insert(newUser)
-            try activate(newUser)
+            try activate(newUser, isNew: true)
 
             // 샘플 친구들 추가
             createSampleFriends(for: newUser)
@@ -197,16 +222,18 @@ class AuthManager {
         } catch {
             authLogger.error("Failed to persist sign-out: \(error.localizedDescription, privacy: .public)")
         }
-        currentUser = nil
+        publish(nil)
     }
 
-    /// Marks `user` as the one signed-in account and publishes it.
-    private func activate(_ user: User) throws {
+    /// Marks `user` as the one signed-in account and publishes it. `isNew` is for an account made
+    /// by this very sign-in.
+    private func activate(_ user: User, isNew: Bool = false) throws {
         try clearCurrentUserFlags()
         user.isCurrentUser = true
         user.lastActiveAt = Date()
+        try adoptUnownedChatRooms(for: user, isNew: isNew)
         try modelContext.save()
-        currentUser = user
+        publish(user)
     }
 
     private func clearCurrentUserFlags() throws {
@@ -314,7 +341,8 @@ class AuthManager {
             predicate: #Predicate<User> { user in user.ssoProvider == provider && user.ssoSubject == subject }
         )
         let user: User
-        if let existingUser = try modelContext.fetch(descriptor).first {
+        let existingUser = try modelContext.fetch(descriptor).first
+        if let existingUser {
             user = existingUser
         } else {
             user = User(
@@ -327,7 +355,7 @@ class AuthManager {
             user.ssoSubject = subject
             modelContext.insert(user)
         }
-        try activate(user)
+        try activate(user, isNew: existingUser == nil)
     }
 
     func updateProfile(displayName: String, statusMessage: String, profileImageData: Data?) {
@@ -378,6 +406,6 @@ class AuthManager {
         center.removeAllDeliveredNotifications()
         try? await center.setBadgeCount(0)
 
-        currentUser = nil
+        publish(nil)
     }
 }

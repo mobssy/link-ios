@@ -18,7 +18,7 @@ import Observation
 /// redrew the chat. Read from this object, they follow every change.
 @Observable
 final class ChatAIResults {
-    var summaryText = ""
+    var summary: ConversationSummary?
     var isSummaryLoading = false
     /// Which part of a long chat the summary is reading; nil for a chat read in one go.
     var summaryProgress: SummaryProgress?

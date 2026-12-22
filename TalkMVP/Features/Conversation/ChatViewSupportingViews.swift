@@ -309,7 +309,8 @@ struct MiniProfileSheet: View {
 struct AttachmentPreviewView: View {
     @ScaledMetric(relativeTo: .body) private var sendButtonSize: CGFloat = 36
     let attachment: PendingAttachment?
-    let onSend: () -> Void
+    /// Gets the caption, empty when none was typed.
+    let onSend: (String) -> Void
     let onCancel: () -> Void
 
     @Environment(LanguageManager.self) private var languageManager
@@ -442,7 +443,9 @@ struct AttachmentPreviewView: View {
                 }
 
                 // 보내기 버튼
-                Button(action: onSend) {
+                Button {
+                    onSend(captionText)
+                } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: sendButtonSize))
                         .foregroundStyle(.appPrimaryText)

@@ -61,7 +61,8 @@ struct ChatView: View {
     @State var friendRequestSent = false
     /// Set when the friend banner is closed, so it goes at once; `ClosedFriendBanners` keeps it.
     @State var friendBannerClosed = false
-    @State var isBlocked = false
+    /// Everyone in this chat the user has blocked, by name.
+    @State var blockedNames: Set<String> = []
     @State var showingAddFriendAlert = false
     @State var addFriendEmail = ""
     @State var showingFriendProfile = false
@@ -106,11 +107,12 @@ struct ChatView: View {
 
     // MARK: - Location
     @State var locationManager = LocationManager()
-    @State var pendingLocationSend = false
 
     // MARK: - Moderation
     @State var showingReportAlert = false
     @State var showingBlockAlert = false
+    /// Who the block alert is about: in a group, the member whose message was held.
+    @State var personToBlock: String?
 
     // MARK: - Background & Presentation
     @State var showingBackgroundSettings = false
@@ -167,14 +169,25 @@ struct ChatView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     // The sheet's title names it; the first line says when it was written and
-                    // how much it read, marked as the on-device model's work.
+                    // how much it read, marked as the on-device model's work when it is.
                     if summaryParagraphs.count > 1, let heading = summaryParagraphs.first {
-                        Label(heading, systemImage: "apple.intelligence")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
+                        Group {
+                            if summaryIsFromModel {
+                                Label(heading, systemImage: "apple.intelligence")
+                            } else {
+                                Text(heading)
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
                     }
                     ForEach(summaryParagraphs.count > 1 ? Array(summaryParagraphs.dropFirst()) : summaryParagraphs, id: \.self) { paragraph in
                         SummaryParagraphCard(text: paragraph)
+                    }
+                    if summaryParagraphs.count > 1 && !summaryIsFromModel {
+                        Text(languageManager.string("Apple Intelligence couldn't write this summary, so it was put together by rules."))
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -194,8 +207,10 @@ struct ChatView: View {
         }
     }
 
+    private var summaryIsFromModel: Bool { aiResults.summary?.isFromModel ?? false }
+
     private var summaryParagraphs: [String] {
-        aiResults.summaryText
+        (aiResults.summary?.text ?? "")
             .components(separatedBy: "\n\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -321,10 +336,10 @@ struct ChatView: View {
                         }
                     }
 
-                    if isBlocked && chatRoom.otherUserId != nil {
+                    if !chatRoom.isGroup && isBlocked(chatRoom.name) {
                         Section {
                             Button {
-                                unblockUser()
+                                unblock(chatRoom.name)
                             } label: {
                                 Label(languageManager.string(LocalizedStringResource("Unblock", comment: "Command that unblocks the other person")), systemImage: "hand.raised.slash")
                             }
@@ -343,7 +358,9 @@ struct ChatView: View {
             checkIfFriend()
             loadSenderStandings()
             markMessagesAsRead()
+            viewModel?.appeared()
         }
+        .onDisappear { viewModel?.disappeared() }
         // A reply from Siri's Edit in L!NK, when it is for this chat: on opening, or while open.
         .onChange(of: draftHandoff?.pending?.roomID, initial: true) {
             takeDraftFromSiri()
@@ -376,12 +393,13 @@ struct ChatView: View {
             showingReportAlert: $showingReportAlert,
             showingBlockAlert: $showingBlockAlert,
             chatRoomName: chatRoom.name,
+            personToBlock: personToBlock ?? chatRoom.name,
             openURL: { url in openURL(url) },
             onEditSave: { message, newText in
                 viewModel?.editMessage(message, newText: newText)
             },
             onBlock: {
-                blockUser()
+                block(personToBlock ?? chatRoom.name)
             }
         )
     }
@@ -525,18 +543,9 @@ struct ChatView: View {
                 )
                 .environment(languageManager)
             }
-            .onChange(of: locationManager.currentLocation) { _, location in
-                guard pendingLocationSend, let location else { return }
-                pendingLocationSend = false
-                viewModel?.sendLocationMessage(
-                    latitude: location.coordinate.latitude,
-                    longitude: location.coordinate.longitude
-                )
-            }
             .task {
                 while !Task.isCancelled {
                     checkDisappearingMessages()
-                    viewModel?.sendDueScheduledMessages()
                     try? await Task.sleep(for: .seconds(15))
                 }
             }
@@ -568,7 +577,7 @@ struct ChatView: View {
     }
 
     private var chatSubtitle: String? {
-        let received = (viewModel?.messages ?? []).suffix(20).map(SummaryMessage.init)
+        let received = SummaryMessage.conversation((viewModel?.messages ?? []).suffix(20))
         return ChatSubtitle.text(
             isGroup: chatRoom.isGroup,
             memberNames: chatRoom.memberNames,

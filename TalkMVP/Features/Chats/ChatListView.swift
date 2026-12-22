@@ -32,6 +32,8 @@ private enum SampleGroupName: String {
 }
 
 struct ChatListView: View {
+    /// Whose chats these are.
+    private let userID: String
     @Environment(\.modelContext) private var modelContext
     @Environment(AppRouter.self) private var router
     @Environment(LanguageManager.self) private var languageManager
@@ -55,7 +57,9 @@ struct ChatListView: View {
         return container.mainContext
     }()
 
-    init() {
+    init(userID: String) {
+        self.userID = userID
+        _chatRooms = Query(filter: #Predicate { $0.ownerUserId == userID })
         self._chatService = State(initialValue: ChatService(modelContext: Self.initServiceContext))
     }
 
@@ -172,13 +176,13 @@ struct ChatListView: View {
     }
 
     private func addNewChatRoom() {
-        let newRoom = ChatRoom(name: languageManager.string("New Friend"))
+        let newRoom = ChatRoom(name: languageManager.string("New Friend"), ownerUserId: userID)
         modelContext.insert(newRoom)
         do { try modelContext.save() } catch { chatListLogger.error("Failed to save new chat room: \(error.localizedDescription, privacy: .public)") }
     }
 
     private func addGroupChatRoom() {
-        let groupRoom = ChatRoom(name: languageManager.string("New Group"), profileImage: ChatRoom.groupSymbol)
+        let groupRoom = ChatRoom(name: languageManager.string("New Group"), profileImage: ChatRoom.groupSymbol, ownerUserId: userID)
         modelContext.insert(groupRoom)
         do { try modelContext.save() } catch { chatListLogger.error("Failed to save group chat room: \(error.localizedDescription, privacy: .public)") }
     }
@@ -209,7 +213,8 @@ struct ChatListView: View {
         for sample in SampleChats.rooms(readerLanguage: AppLocalization.languageCode()) {
             let room = ChatRoom(
                 name: sample.personName ?? groupName(forSampleKey: sample.key),
-                profileImage: sample.members.isEmpty ? ChatRoom.personSymbol : ChatRoom.groupSymbol
+                profileImage: sample.members.isEmpty ? ChatRoom.personSymbol : ChatRoom.groupSymbol,
+                ownerUserId: userID
             )
             room.memberNames = sample.members
             let lastSent = now.addingTimeInterval(-Double(sample.minutesAgo * 60))
@@ -349,7 +354,7 @@ struct ChatScreen: View {
         for: ChatRoom.self, Message.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true)
     ) {
-        ChatListView()
+        ChatListView(userID: "preview")
             .modelContainer(container)
             .environment(AppRouter())
     } else {

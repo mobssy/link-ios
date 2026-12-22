@@ -20,6 +20,11 @@ class ChatRoom {
     // Messages point back to their room via `Message.chatRoomId`; deleting a room
     // goes through `ChatRoomRepository.deleteChatRoom`, which deletes them too.
 
+    /// The account this chat belongs to: several can sign in on one device, and each sees only
+    /// its own chats. Nil only in a room saved before chats had owners, until the next account
+    /// to sign in takes it over (`AuthManager`).
+    var ownerUserId: String?
+
     // MARK: - 상대방 정보 (1:1 채팅용)
     var otherUserId: String?  // 상대방 User ID
     var otherUserEmail: String?  // 상대방 이메일
@@ -87,8 +92,9 @@ class ChatRoom {
     static let personSymbol = "person.circle.fill"
     static let groupSymbol = "person.2.circle.fill"
 
-    init(name: String, profileImage: String = ChatRoom.personSymbol) {
+    init(name: String, profileImage: String = ChatRoom.personSymbol, ownerUserId: String? = nil) {
           self.id = UUID()
+          self.ownerUserId = ownerUserId
           self.name = name
           self.lastMessage = ""
           self.timestamp = Date()
@@ -111,9 +117,13 @@ class ChatRoom {
 
 extension ChatRoom {
     /// Who a message from the other side comes from: one of the members in a group chat, the
-    /// room's name in a one-to-one chat.
-    func otherSideSender(pickingFrom pick: ([String]) -> String? = { $0.randomElement() }) -> String {
-        pick(memberNames) ?? name
+    /// room's name in a one-to-one chat. Nil when everyone who could write is blocked.
+    func otherSideSender(
+        excluding isBlocked: (String) -> Bool = { _ in false },
+        pickingFrom pick: ([String]) -> String? = { $0.randomElement() }
+    ) -> String? {
+        guard !memberNames.isEmpty else { return isBlocked(name) ? nil : name }
+        return pick(memberNames.filter { !isBlocked($0) })
     }
 
     /// A chat with more than one other person, including a group nobody has joined yet: it has

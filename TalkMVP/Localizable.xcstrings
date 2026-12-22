@@ -686,6 +686,111 @@
         }
       }
     },
+    "Apple Intelligence couldn't write this summary, so it was put together by rules." : {
+      "comment" : "Under a chat summary that the on-device model didn't write.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence no pudo escribir este resumen, así que se elaboró con reglas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligenceで要約を作成できなかったため、ルールに基づいてまとめました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence로 요약을 쓰지 못해 규칙으로 정리했어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple 智能无法撰写此摘要，因此按规则整理而成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence 無法撰寫這份摘要，因此依規則整理而成。"
+          }
+        }
+      }
+    },
+    "Couldn't get your location. Please try again." : {
+      "comment" : "Error shown when the location to share could not be read.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo obtener tu ubicación. Inténtalo de nuevo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置情報を取得できませんでした。もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위치를 가져오지 못했어요. 다시 시도해 주세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法获取你的位置。请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法取得你的位置。請再試一次。"
+          }
+        }
+      }
+    },
+    "Not a friend" : {
+      "comment" : "Status of someone you unblocked who was never your friend",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es tu amigo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "友だちではありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "친구 아님"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不是好友"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不是好友"
+          }
+        }
+      }
+    },
     "Pin" : {
       "comment" : "Pins a chat to the top of the chat list.",
       "localizations" : {
@@ -787,6 +892,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請先取消收藏其他好友。"
+          }
+        }
+      }
+    },
+    "To share your location in a chat, allow location access in Settings." : {
+      "comment" : "Alert message: the user tried to share their location without having allowed it.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para compartir tu ubicación en un chat, permite el acceso a la ubicación en Ajustes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットで位置情報を共有するには、設定で位置情報へのアクセスを許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅에서 위치를 공유하려면 설정에서 위치 접근을 허용해 주세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要在聊天中共享位置，请在设置中允许访问位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要在聊天中分享位置，請在設定中允許取用位置。"
           }
         }
       }
@@ -2955,40 +3095,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已封鎖"
-          }
-        }
-      }
-    },
-    "Blocked %@" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bloqueado %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@をブロックしました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@을(를) 차단했습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已屏蔽%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已封鎖%@"
           }
         }
       }
@@ -8410,40 +8516,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "載入中..."
-          }
-        }
-      }
-    },
-    "Location access is required for emergency calls. Please allow it in Settings." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se requiere acceso a ubicación para llamadas de emergencia. Por favor, permítalo en Configuración."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "緊急通話のために位置情報へのアクセスが必要です。設定で許可してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "긴급 호출을 위해 위치 접근 권한이 필요합니다. 설정에서 권한을 허용해주세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "紧急呼叫需要位置访问权限。请在设置中允许。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "撥打緊急電話需要位置存取權限。請在設定中允許。"
           }
         }
       }

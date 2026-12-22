@@ -56,7 +56,7 @@ struct LocationPermissionAlertModifier: ViewModifier {
             Button(languageManager.string("Cancel"), role: .cancel) {}
             Button(languageManager.string("Open Settings")) { openSettings() }
         } message: {
-            Text(languageManager.string("Location access is required for emergency calls. Please allow it in Settings."))
+            Text(languageManager.string("To share your location in a chat, allow location access in Settings."))
         }
     }
 }
@@ -91,7 +91,7 @@ struct BlockAlertModifier: ViewModifier {
                 onBlock()
             }
         } message: {
-            Text(languageManager.string("Blocked \(name)"))
+            Text(languageManager.string("Block \(name)? Blocked friends can no longer send you messages."))
         }
     }
 }
@@ -107,6 +107,7 @@ struct CompoundAlertModifier: ViewModifier {
     @Binding var showingBlockAlert: Bool
 
     let chatRoomName: String
+    let personToBlock: String
     let openURL: (URL) -> Void
     let onEditSave: (Message, String) -> Void
     let onBlock: () -> Void
@@ -133,7 +134,7 @@ struct CompoundAlertModifier: ViewModifier {
             ))
             .modifier(BlockAlertModifier(
                 isPresented: $showingBlockAlert,
-                name: chatRoomName,
+                name: personToBlock,
                 onBlock: onBlock
             ))
     }

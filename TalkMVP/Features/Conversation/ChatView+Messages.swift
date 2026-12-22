@@ -78,11 +78,13 @@ extension ChatView {
         .accessibilityLabel(languageManager.string(LocalizedStringResource("Messages", comment: "VoiceOver name for the list of messages in a chat")))
         .accessibilityHint(languageManager.string("Scroll up and down to review messages"))
         .accessibilityIdentifier("messagesScrollView")
-        .onChange(of: viewModel.messages.count) { _, _ in
-            scrollToNewest()
+        .onChange(of: viewModel.newestMessage) { old, new in
+            if newestMessageFollower.shouldShow(new, after: old) {
+                scrollToNewest()
+            }
         }
         .onChange(of: viewModel.otherUserTyping) { _, isTyping in
-            if isTyping {
+            if isTyping && newestMessageFollower.isFollowing {
                 scrollToNewest()
             }
         }
@@ -196,12 +198,13 @@ extension ChatView {
             Button(languageManager.string(LocalizedStringResource("Report", comment: "Reports the person a chat is with")), systemImage: "exclamationmark.bubble") {
                 showingReportAlert = true
             }
-            if isBlocked {
+            if isBlocked(message.sender) {
                 Button(languageManager.string(LocalizedStringResource("Unblock", comment: "Command that unblocks the other person")), systemImage: "hand.raised.slash") {
-                    unblockUser()
+                    unblock(message.sender)
                 }
             } else {
                 Button(languageManager.string(LocalizedStringResource("Block", comment: "Blocks the person a chat is with")), systemImage: "hand.raised") {
+                    personToBlock = message.sender
                     showingBlockAlert = true
                 }
             }
@@ -234,13 +237,15 @@ extension ChatView {
 
     /// How a received text message in another language is translated, or nil when it isn't.
     func translation(for message: Message) -> MessageTranslation? {
-        guard !message.isFromCurrentUser, message.messageType == .text, shouldShowTranslation(for: message.text) else { return nil }
-        return MessageTranslation(autoDetect: translationAutoDetect, target: effectiveTargetLanguage(for: message.text))
+        let target = translationTargetLanguage == "auto" ? appLanguageCode() : translationTargetLanguage
+        guard isTranslatingHere, !message.isFromCurrentUser, message.messageType == .text,
+              ConversationLanguage.needsTranslation(message.text, into: target) else { return nil }
+        return MessageTranslation(autoDetect: translationAutoDetect, target: target)
     }
 
     /// Each sender's language badge, read once for the whole chat from their own messages.
     func languageBadges(in messages: [Message]) -> [String: String] {
-        let conversation = messages.suffix(100).map(SummaryMessage.init)
+        let conversation = SummaryMessage.conversation(messages.suffix(100))
         let reader = appLanguageCode()
         var badges: [String: String] = [:]
         for sender in Set(conversation.filter { !$0.isFromCurrentUser }.map(\.sender)) {
@@ -248,32 +253,6 @@ extension ChatView {
             badges[sender] = SenderAvatar.languageBadge(senderLanguage: language, readerLanguage: reader)
         }
         return badges
-    }
-
-    func containsHangul(_ text: String) -> Bool {
-        return text.unicodeScalars.contains { scalar in
-            let value = scalar.value
-            return (0xAC00...0xD7A3).contains(value)
-        }
-    }
-
-    func detectLanguageCode(for text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(trimmed)
-        if let lang = recognizer.dominantLanguage {
-            return normalizeLanguageCode(lang.rawValue.lowercased())
-        }
-        return nil
-    }
-
-    func normalizeLanguageCode(_ code: String) -> String {
-        switch code {
-        case "zh-hans", "zh_cn", "zh": return "zh-Hans"
-        case "zh-hant", "zh_tw": return "zh-Hant"
-        default: return code
-        }
     }
 
     func appLanguageCode() -> String {
@@ -284,19 +263,6 @@ extension ChatView {
         case .chinese: return "zh-Hans"
         case .chineseTraditional: return "zh-Hant"
         case .spanish: return "es"
-        }
-    }
-
-    func shouldShowTranslation(for text: String) -> Bool {
-        guard isTranslatingHere else { return false }
-
-        let source = detectLanguageCode(for: text) ?? ""
-        let target = effectiveTargetLanguage(for: text).lowercased()
-        if !source.isEmpty {
-            return source != target
-        } else {
-            if languageManager.currentLanguage != .korean && containsHangul(text) { return true }
-            return false
         }
     }
 
@@ -333,11 +299,5 @@ extension ChatView {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
         }
-    }
-
-    func effectiveTargetLanguage(for text: String) -> String {
-        let target = translationTargetLanguage.lowercased()
-        if target != "auto" { return target }
-        return appLanguageCode()
     }
 }

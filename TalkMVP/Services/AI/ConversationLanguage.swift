@@ -70,9 +70,23 @@ nonisolated enum ConversationLanguage {
             .map(\.key)
     }
 
+    /// Whether a message has to be translated for someone reading `target`: when it is clearly in
+    /// another language. One too short to tell ("ok", "好的", which is the same in both Chinese
+    /// scripts) is left as written.
+    static func needsTranslation(_ text: String, into target: String) -> Bool {
+        // Any language first: held to `candidates`, Italian would pass for English.
+        guard let language = confidentLanguage(of: text, among: []) ?? confidentLanguage(of: text) else { return false }
+        return !isSame(language.rawValue, target)
+    }
+
     static func confidentLanguage(of text: String) -> NLLanguage? {
+        confidentLanguage(of: text, among: candidates)
+    }
+
+    /// `languages` empty considers every language the recognizer knows.
+    private static func confidentLanguage(of text: String, among languages: [NLLanguage]) -> NLLanguage? {
         let recognizer = NLLanguageRecognizer()
-        recognizer.languageConstraints = candidates
+        recognizer.languageConstraints = languages
         recognizer.processString(text)
         guard let best = recognizer.languageHypotheses(withMaximum: 1).max(by: { $0.value < $1.value }),
               best.value >= minimumConfidence else { return nil }

@@ -63,6 +63,15 @@ final class TalkMVPUITests: XCTestCase {
         XCTAssertFalse(tab("Chats").exists)
     }
 
+    /// Taps the field and types once it has the keyboard: right after a chat opens on a busy
+    /// machine, the tap can return before it does.
+    private func type(_ text: String, into field: XCUIElement) {
+        field.tap()
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed, "the field takes the keyboard")
+        field.typeText(text)
+    }
+
     /// Sends `text` in the open chat and waits until the other side's answer is in and the
     /// translations have filled in, so nothing moves under a gesture that follows.
     private func sendAndWaitForTheAnswer(_ text: String) {
@@ -70,8 +79,7 @@ final class TalkMVPUITests: XCTestCase {
         let before = messages.count
         let input = app.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText(text + "\n")
+        type(text + "\n", into: input)
         let answered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count >= %d", before + 2), object: messages)
         XCTAssertEqual(XCTWaiter.wait(for: [answered], timeout: 90), .completed, "the other side answers")
         let translating = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Translating'")).firstMatch
@@ -143,8 +151,7 @@ final class TalkMVPUITests: XCTestCase {
 
         let input = app.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText("hi\n")
+        type("hi\n", into: input)
         let avatar = app.buttons["Profile of 강민재"].firstMatch
         XCTAssertTrue(avatar.waitForExistence(timeout: 60), "강민재 answers")
         avatar.tap()
@@ -243,8 +250,7 @@ final class TalkMVPUITests: XCTestCase {
         app.staticTexts["Family Group"].firstMatch.tap()
         let input = app.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText("hi\n")
+        type("hi\n", into: input)
 
         // A button, so VoiceOver, Switch Control and keyboards can reach it, not just a tap.
         // In a group chat a member answers, so the avatar is theirs, not the group's.
@@ -268,8 +274,7 @@ final class TalkMVPUITests: XCTestCase {
         app.staticTexts["김민지"].firstMatch.tap()
         let input = app.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText("hi\n")
+        type("hi\n", into: input)
         let reply = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Profile of '")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 60), "the other side answers")
 
@@ -417,8 +422,7 @@ final class TalkMVPUITests: XCTestCase {
         app.staticTexts["김민지"].firstMatch.tap()
         let input = app.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText("안녕하세요, 오늘 저녁 같이 먹을래요?\n")
+        type("안녕하세요, 오늘 저녁 같이 먹을래요?\n", into: input)
 
         let reply = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Profile of '")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 90), "the other side answers")
@@ -468,8 +472,7 @@ final class TalkMVPUITests: XCTestCase {
         app.staticTexts["Family Group"].firstMatch.tap()
         let input = app.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText("Dinner at 7?\n")
+        type("Dinner at 7?\n", into: input)
 
         let suggestions = app.descendants(matching: .any)["Suggested replies"].firstMatch
         guard suggestions.waitForExistence(timeout: 90) else {
@@ -634,6 +637,140 @@ final class TalkMVPUITests: XCTestCase {
         XCTAssertFalse(nothingToNote.exists)
         XCTAssertTrue(actionItems.waitForExistence(timeout: 120), "the notes replace the progress")
         XCTAssertFalse(nothingToNote.exists)
+    }
+
+    // MARK: - Accounts, sharing and blocking
+
+    /// Fills the sign-up form and waits for the tabs of the new account.
+    private func signUp(_ username: String) {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Sign Up'")).firstMatch.tap()
+        let fields = [("Username", username), ("Display Name", username), ("Email", "\(username)@example.com")]
+        for (field, text) in fields {
+            let element = app.textFields[field].firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "the form asks for \(field)")
+            element.tap()
+            element.typeText(text)
+        }
+        for field in ["Password", "Confirm Password"] {
+            let element = app.secureTextFields[field].firstMatch
+            let password = "secret-pass-1"
+            // Moving on while the keyboard still changes to the secure one drops what is left to
+            // type, so the field is checked first. Typing into it again replaces what it has.
+            for _ in 0..<3 where (element.value as? String)?.count != password.count {
+                element.tap()
+                // The system may offer a strong password in place of the keyboard.
+                let offer = app.buttons["Fill Strong Password"].firstMatch
+                if offer.waitForExistence(timeout: 2) { app.buttons["Close"].firstMatch.tap() }
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+                element.typeText(password)
+                let filled = NSPredicate(format: "value.length == %d", password.count)
+                _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: filled, object: element)], timeout: 3)
+            }
+            XCTAssertEqual((element.value as? String)?.count, password.count, "\(field) is filled in")
+        }
+        app.typeText("\n")
+        tapAwayFromText(app.buttons["Sign Up"].firstMatch)
+        XCTAssertTrue(tab("Friends").waitForExistence(timeout: 20), "the account is made and signed in")
+    }
+
+    /// Taps a wide button near its left end, clear of its title.
+    private func tapAwayFromText(_ button: XCUIElement) {
+        XCTAssertGreaterThan(button.frame.width, 200, "the whole shape is the button, not only its title")
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+    }
+
+    @MainActor
+    func testAnotherAccountDoesNotSeeTheFirstOnesChats() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        signInWithTestMode()
+        startChatWithKang()
+        XCTAssertTrue(app.navigationBars.staticTexts["강민재"].waitForExistence(timeout: 10))
+        if app.windows.firstMatch.frame.width < 600 { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(app.cells.staticTexts["강민재"].firstMatch.waitForExistence(timeout: 5))
+
+        tab("Settings").tap()
+        app.buttons["Sign Out"].firstMatch.tap()
+        app.alerts.buttons["Sign Out"].tap()
+        XCTAssertTrue(app.buttons["testModeButton"].waitForExistence(timeout: 10))
+        signUp("jordan")
+
+        tab("Chats").tap()
+        XCTAssertTrue(app.cells.staticTexts["Family Group"].firstMatch.waitForExistence(timeout: 5), "with sample chats of its own")
+        XCTAssertFalse(app.cells.staticTexts["강민재"].exists, "the first account's chat stays with it")
+    }
+
+    @MainActor
+    func testSharingAProfileOpensTheShareSheet() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        signInWithTestMode()
+        tab("Friends").tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "강민재")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Start Chat"].waitForExistence(timeout: 5))
+
+        // Beside the list on a wide screen, whose own menu has the same name and comes first.
+        let menus = app.buttons.matching(NSPredicate(format: "label == 'More options'"))
+        menus.element(boundBy: menus.count - 1).tap()
+        let share = app.buttons["Share Profile"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+
+        XCTAssertTrue(app.otherElements["ActivityListView"].firstMatch.waitForExistence(timeout: 10), "the share sheet opens")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    @MainActor
+    func testABlockedPersonDoesNotAnswer() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        signInWithTestMode()
+        tab("Chats").tap()
+        app.staticTexts["김민지"].firstMatch.tap()
+        let theirs = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'message_' AND NOT label BEGINSWITH 'Me'"))
+            .firstMatch
+        XCTAssertTrue(theirs.waitForExistence(timeout: 10))
+        theirs.staticTexts.element(boundBy: 1).press(forDuration: 1.2)
+        let block = app.buttons["Block"].firstMatch
+        XCTAssertTrue(block.waitForExistence(timeout: 5))
+        block.tap()
+        let alert = app.alerts["Block"]
+        XCTAssertTrue(alert.staticTexts["Block 김민지? Blocked friends can no longer send you messages."].waitForExistence(timeout: 5), "it asks first")
+        alert.buttons["Block"].tap()
+
+        let messages = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message_'"))
+        let before = messages.count
+        let input = app.textFields.firstMatch
+        type("hello?\n", into: input)
+        // Longer than an answer takes to write.
+        sleep(12)
+        XCTAssertEqual(messages.count, before + 1, "only the user's own message was added")
+
+        chooseFromChatMenu("Unblock")
+        app.buttons["More options"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Bookmarks"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Unblock"].exists)
+    }
+
+    @MainActor
+    func testAnAnswerAfterLeavingTheChatIsUnread() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        signInWithTestMode()
+        startChatWithKang()
+        let input = app.textFields.firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        type("hi\n", into: input)
+        // A regular-width window shows the list beside the chat; there, another tab covers both.
+        if app.windows.firstMatch.frame.width < 600 { app.navigationBars.buttons.firstMatch.tap() }
+        tab("Friends").tap()
+        sleep(20)
+        tab("Chats").tap()
+        let unread = app.cells.containing(NSPredicate(format: "label CONTAINS '강민재' AND label CONTAINS '1 unread'")).firstMatch
+        if app.windows.firstMatch.frame.width < 600 {
+            XCTAssertTrue(unread.waitForExistence(timeout: 10), "the chat list counts the answer")
+        }
     }
 
     @MainActor

@@ -22,6 +22,9 @@ protocol MessageRepositoryProtocol {
     ///   - before: If non-nil, only messages older than this timestamp are returned (enables pagination).
     func fetchMessages(for chatRoomId: String, limit: Int, before: Date?) async throws -> [Message]
 
+    /// Every scheduled message whose time has come, oldest first, in whatever chat it is.
+    func fetchDueScheduledMessages(now: Date) async throws -> [Message]
+
     /// Save a new message
     func saveMessage(_ message: Message) async throws
 
@@ -67,6 +70,19 @@ class LocalMessageRepository: MessageRepositoryProtocol {
             return fetched.reversed() // Return chronological (oldest → newest)
         } catch {
             repoLogger.error("Failed to fetch messages: \(error.localizedDescription, privacy: .public)")
+            throw RepositoryError.fetchFailed(error)
+        }
+    }
+
+    func fetchDueScheduledMessages(now: Date) async throws -> [Message] {
+        do {
+            let pending = try modelContext.fetch(FetchDescriptor<Message>(
+                predicate: #Predicate { $0.isPendingScheduled },
+                sortBy: [SortDescriptor(\.timestamp)]
+            ))
+            return pending.filter { message in message.scheduledFor.map { $0 <= now } ?? false }
+        } catch {
+            repoLogger.error("Failed to fetch scheduled messages: \(error.localizedDescription, privacy: .public)")
             throw RepositoryError.fetchFailed(error)
         }
     }

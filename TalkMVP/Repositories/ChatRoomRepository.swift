@@ -14,8 +14,8 @@ private let roomRepoLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "
 
 /// Protocol defining chat room data operations
 protocol ChatRoomRepositoryProtocol {
-    /// Fetch all chat rooms, in the order the chat list shows them (`ChatRoom.listOrder`)
-    func fetchChatRooms() async throws -> [ChatRoom]
+    /// Fetch an account's chat rooms, in the order the chat list shows them (`ChatRoom.listOrder`)
+    func fetchChatRooms(ownedBy userId: String) async throws -> [ChatRoom]
 
     /// Fetch a specific chat room by ID
     func fetchChatRoom(by id: UUID) async throws -> ChatRoom?
@@ -29,9 +29,13 @@ protocol ChatRoomRepositoryProtocol {
     /// Update unread count for a chat room
     func updateUnreadCount(for chatRoomId: UUID, count: Int) async throws
 
-    /// The one-to-one room with `userId`, created and saved the first time it is asked for,
-    /// so every way of starting a chat with someone lands in the same conversation.
-    func directChatRoom(withUserId userId: String, name: String, email: String?) async throws -> ChatRoom
+    /// Makes the chat list preview the newest message sent in the room, after one was edited or
+    /// deleted; empty when none is left. Messages still scheduled don't count.
+    func refreshPreview(of chatRoom: ChatRoom) async throws
+
+    /// `ownerId`'s one-to-one room with `userId`, created and saved the first time it is asked
+    /// for, so every way of starting a chat with someone lands in the same conversation.
+    func directChatRoom(ownedBy ownerId: String, withUserId userId: String, name: String, email: String?) async throws -> ChatRoom
 
     /// Delete a chat room together with every message in it
     func deleteChatRoom(_ chatRoom: ChatRoom) async throws
@@ -52,9 +56,9 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
         self.attachmentFiles = attachmentFiles
     }
 
-    func fetchChatRooms() async throws -> [ChatRoom] {
+    func fetchChatRooms(ownedBy userId: String) async throws -> [ChatRoom] {
         do {
-            return ChatRoom.listOrder(try modelContext.fetch(FetchDescriptor<ChatRoom>()))
+            return ChatRoom.listOrder(try modelContext.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.ownerUserId == userId })))
         } catch {
             roomRepoLogger.error("Failed to fetch chat rooms: \(error.localizedDescription, privacy: .public)")
             throw RepositoryError.fetchFailed(error)
@@ -104,10 +108,27 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
         }
     }
 
-    func directChatRoom(withUserId userId: String, name: String, email: String?) async throws -> ChatRoom {
+    func refreshPreview(of chatRoom: ChatRoom) async throws {
+        let roomId = chatRoom.id.uuidString
+        var newest = FetchDescriptor<Message>(
+            predicate: #Predicate { $0.chatRoomId == roomId && !$0.isPendingScheduled },
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        )
+        newest.fetchLimit = 1
+        let message: Message?
+        do {
+            message = try modelContext.fetch(newest).first
+        } catch {
+            roomRepoLogger.error("Failed to look up the newest message: \(error.localizedDescription, privacy: .public)")
+            throw RepositoryError.fetchFailed(error)
+        }
+        try await updateChatRoom(chatRoom, lastMessage: message?.previewText ?? "", timestamp: message?.timestamp ?? chatRoom.timestamp)
+    }
+
+    func directChatRoom(ownedBy ownerId: String, withUserId userId: String, name: String, email: String?) async throws -> ChatRoom {
         let otherUserId: String? = userId
         var descriptor = FetchDescriptor<ChatRoom>(
-            predicate: #Predicate { $0.otherUserId == otherUserId && !$0.isOrganizationRoom }
+            predicate: #Predicate { $0.ownerUserId == ownerId && $0.otherUserId == otherUserId && !$0.isOrganizationRoom }
         )
         descriptor.fetchLimit = 1
         do {
@@ -119,7 +140,7 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
             throw RepositoryError.fetchFailed(error)
         }
 
-        let room = ChatRoom(name: name, profileImage: "person.circle.fill")
+        let room = ChatRoom(name: name, ownerUserId: ownerId)
         room.otherUserId = userId
         room.otherUserEmail = email
         try await saveChatRoom(room)
@@ -129,7 +150,8 @@ class LocalChatRoomRepository: ChatRoomRepositoryProtocol {
     func setPinned(_ pinned: Bool, of chatRoom: ChatRoom) async throws -> LimitedChange {
         guard pinned != chatRoom.isPinned else { return .applied }
         if pinned {
-            let pinnedCount = try modelContext.fetchCount(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.pinnedAt != nil }))
+            let ownerId = chatRoom.ownerUserId
+            let pinnedCount = try modelContext.fetchCount(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.pinnedAt != nil && $0.ownerUserId == ownerId }))
             guard pinnedCount < PinLimits.chats else { return .limitReached }
         }
         chatRoom.pinnedAt = pinned ? Date() : nil

@@ -39,6 +39,13 @@ nonisolated struct SummaryMessage: Sendable, Equatable {
 }
 
 extension SummaryMessage {
+    /// What has been said in a chat, for the AI features to read: messages still scheduled
+    /// haven't been, so they are left out.
+    @MainActor
+    static func conversation(_ messages: some Sequence<Message>) -> [SummaryMessage] {
+        messages.filter { !$0.isPendingScheduled }.map(SummaryMessage.init)
+    }
+
     @MainActor
     init(_ message: Message) {
         self.init(
@@ -108,6 +115,12 @@ nonisolated struct ConversationSummaryDraft {
 nonisolated struct PartNotesDraft {
     @Guide(description: "What this part settles or plans: decisions, bookings, who does what, dates, times, places and amounts, each a short sentence. Leave out small talk. Empty if the part is only small talk.", .maximumCount(6))
     var points: [String]
+}
+
+/// A finished summary, and whether the on-device model wrote it or the rules that stand in for it.
+nonisolated struct ConversationSummary: Sendable, Equatable {
+    var text: String
+    var isFromModel: Bool
 }
 
 /// How far a summary of a long chat has got, for the screen to show while it waits.
@@ -180,10 +193,10 @@ actor AIService {
     func summarize(
         messages: [SummaryMessage], limit: Int = AIService.summaryMessageLimit, targetLanguage: String = "en",
         onProgress: (@Sendable (SummaryProgress) -> Void)? = nil
-    ) async -> String {
+    ) async -> ConversationSummary {
         let last = Array(messages.suffix(limit))
         let labels = Self.summaryLabels(for: targetLanguage)
-        guard !last.isEmpty else { return labels.noMessages }
+        guard !last.isEmpty else { return ConversationSummary(text: labels.noMessages, isFromModel: false) }
 
         let textMessages = last.compactMap(\.asText)
         let participants = Set(last.map { $0.isFromCurrentUser ? labels.me : $0.sender })
@@ -197,12 +210,12 @@ actor AIService {
         if let aiResult = await generateAISummary(
             lines: transcriptLines, labels: labels, language: targetLanguage,
             participants: participantList, messageCount: last.count, dateStr: dateStr, onProgress: onProgress
-        ) { return aiResult }
+        ) { return ConversationSummary(text: aiResult, isFromModel: true) }
 
-        return Self.fallbackSummary(
+        return ConversationSummary(text: Self.fallbackSummary(
             messages: last, textMessages: textMessages, labels: labels,
             participantList: participantList, fromMe: fromMe, fromOther: fromOther, dateStr: dateStr
-        )
+        ), isFromModel: false)
     }
 
     private func generateAISummary(

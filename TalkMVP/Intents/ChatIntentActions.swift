@@ -34,7 +34,7 @@ struct ChatIntentActions {
     /// Whether App Lock is on; read from the setting AppLockManager stores.
     var isAppLocked: () -> Bool = { UserDefaults.standard.bool(forKey: "appLockEnabled") }
     var summarize: (_ messages: [SummaryMessage], _ language: String) async -> String = { messages, language in
-        await AIService.shared.summarize(messages: messages, targetLanguage: language)
+        await AIService.shared.summarize(messages: messages, targetLanguage: language).text
     }
     /// Builds what the user is shown before a reply goes out: the text and how each recipient
     /// would read it.
@@ -53,21 +53,29 @@ struct ChatIntentActions {
     /// would: that someone is signed in, and that App Lock isn't keeping the chats out of sight.
     func checkAccess() throws {
         guard !isAppLocked() else { throw ChatIntentError.appLocked }
-        let signedIn = try context.fetchCount(FetchDescriptor<User>(predicate: #Predicate { $0.isCurrentUser == true })) > 0
-        guard signedIn else { throw ChatIntentError.signedOut }
+        guard try signedInUser() != nil else { throw ChatIntentError.signedOut }
     }
 
-    /// Chats, most recent first; with a name, only those whose name contains it.
+    private func signedInUser() throws -> User? {
+        try context.fetch(FetchDescriptor<User>(predicate: #Predicate { $0.isCurrentUser == true })).first
+    }
+
+    /// The signed-in user's chats, most recent first; with a name, only those whose name contains it.
     func rooms(matching name: String? = nil) throws -> [ChatRoom] {
-        let rooms = try context.fetch(FetchDescriptor<ChatRoom>(sortBy: [SortDescriptor(\.timestamp, order: .reverse)]))
+        guard let userID = try signedInUser()?.id.uuidString else { return [] }
+        let rooms = try context.fetch(FetchDescriptor<ChatRoom>(
+            predicate: #Predicate { $0.ownerUserId == userID },
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        ))
         guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return rooms }
         return rooms.filter { $0.name.localizedStandardContains(name) }
     }
 
+    /// The signed-in user's chat with this id; another account's chat isn't found.
     func room(id: UUID) throws -> ChatRoom {
-        guard let room = try context.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.id == id })).first else {
-            throw ChatIntentError.chatNotFound
-        }
+        guard let userID = try signedInUser()?.id.uuidString,
+              let room = try context.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.id == id && $0.ownerUserId == userID })).first
+        else { throw ChatIntentError.chatNotFound }
         return room
     }
 
@@ -99,8 +107,7 @@ struct ChatIntentActions {
 
     /// The signed-in user's name, as their messages are signed.
     func signedInName() throws -> String {
-        let user = try context.fetch(FetchDescriptor<User>(predicate: #Predicate { $0.isCurrentUser == true })).first
-        guard let user else { throw ChatIntentError.signedOut }
+        guard let user = try signedInUser() else { throw ChatIntentError.signedOut }
         return user.displayName
     }
 
@@ -126,10 +133,7 @@ struct ChatIntentActions {
         guard !text.isEmpty else { throw ChatIntentError.emptyMessage }
         let room = try room(id: roomID)
         let message = Message(text: text, isFromCurrentUser: true, chatRoomId: room.id.uuidString)
-        if room.disappearingDuration > 0 {
-            message.isDisappearing = true
-            message.disappearAfterSeconds = room.disappearingDuration
-        }
+        message.applyOptions(of: room)
         try await LocalMessageRepository(modelContext: context).saveMessage(message)
         try await LocalChatRoomRepository(modelContext: context).updateChatRoom(room, lastMessage: text, timestamp: Date())
         return message
@@ -143,7 +147,7 @@ struct ChatIntentActions {
         let room = try room(id: roomID)
         let recent = try await LocalMessageRepository(modelContext: context)
             .fetchMessages(for: room.id.uuidString, limit: Self.previewMessageLimit, before: nil)
-        return await previewReply(text, room, recent.map(SummaryMessage.init))
+        return await previewReply(text, room, SummaryMessage.conversation(recent))
     }
 
     /// Shows the preview to `confirm` and sends only if it returns. `confirm` throws to cancel
@@ -190,7 +194,7 @@ struct ChatIntentActions {
         let room = try room(id: roomID)
         let messages = try await LocalMessageRepository(modelContext: context)
             .fetchMessages(for: room.id.uuidString, limit: AIService.summaryMessageLimit, before: nil)
-        return Self.plainText(await summarize(messages.map(SummaryMessage.init), language))
+        return Self.plainText(await summarize(SummaryMessage.conversation(messages), language))
     }
 
     /// The summary without the app's heading paragraph (title and date) and the Markdown markers,

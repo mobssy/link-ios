@@ -48,17 +48,19 @@ struct OnboardingContactsView: View {
                 }
 
                 Button(action: { Task { await requestAccessAndSync() } }) {
-                    if isRequesting {
-                        ProgressView()
-                    } else {
-                        Text(languageManager.string(LocalizedStringResource("Allow", comment: "Button that asks for access to Contacts")))
+                    Group {
+                        if isRequesting {
+                            ProgressView()
+                        } else {
+                            Text(languageManager.string(LocalizedStringResource("Allow", comment: "Button that asks for access to Contacts")))
+                        }
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(Color.appPrimary)
+                    .foregroundStyle(.onAppPrimary)
+                    .clipShape(.rect(cornerRadius: 12))
                 }
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(Color.appPrimary)
-                .foregroundStyle(.onAppPrimary)
-                .clipShape(.rect(cornerRadius: 12))
                 .disabled(isRequesting)
             }
             .padding(.horizontal)

@@ -15,8 +15,10 @@ extension ChatView {
         LocalFriendshipRepository(modelContext: modelContext)
     }
 
+    var blockList: BlockList { BlockList(friendships: friendships) }
+
     // One fetch of the user's own records for the other person, classified in memory, so
-    // isFriend, friendRequestSent, isBlocked and profileFriendship are all set in one pass.
+    // isFriend, friendRequestSent and profileFriendship are all set in one pass.
     // Another account on the device may have records for the same person; those don't count.
     func checkIfFriend() {
         guard let otherUserId = chatRoom.otherUserId else {
@@ -27,7 +29,6 @@ extension ChatView {
             isFriend = false
             profileFriendship = nil
             friendRequestSent = false
-            isBlocked = false
             return
         }
 
@@ -35,12 +36,10 @@ extension ChatView {
             let records = try friendships.friendships(ownedBy: currentUserId, friendId: otherUserId)
             let accepted = records.first(where: { $0.status == .accepted })
             let pending  = records.first(where: { $0.status == .pending })
-            let blocked  = records.first(where: { $0.status == .blocked })
 
             isFriend = accepted != nil
             profileFriendship = accepted          // Bug fix: populate for FriendProfileView sheet
             friendRequestSent = pending != nil && accepted == nil
-            isBlocked = blocked != nil && accepted == nil
         } catch {
             isFriend = false
         }
@@ -57,7 +56,7 @@ extension ChatView {
 
     var friendBanner: FriendBanner {
         FriendBanner(
-            isGroup: chatRoom.isGroup, standing: oneToOneStanding, isBlocked: isBlocked,
+            isGroup: chatRoom.isGroup, standing: oneToOneStanding, isBlocked: isBlocked(chatRoom.name),
             closed: friendBannerClosed || ClosedFriendBanners.contains(chatRoom.id)
         )
     }
@@ -87,6 +86,8 @@ extension ChatView {
               let statuses = try? friendships.statusesByName(ownedBy: currentUserId)
         else { return }
         senderStandings = statuses.mapValues { FriendStanding($0) }
+        let people = chatRoom.isGroup ? chatRoom.memberNames : [chatRoom.name]
+        blockedNames = Set(people.filter { blockList.isBlocked($0, in: chatRoom) })
     }
 
     /// Sends a friend request to the person who wrote a message, from its bubble.
@@ -170,28 +171,26 @@ extension ChatView {
         }
     }
 
-    func blockUser() {
-        setOtherUserStatus(.blocked)
+    func isBlocked(_ name: String) -> Bool {
+        blockedNames.contains(name)
     }
 
-    func unblockUser() {
-        setOtherUserStatus(.accepted)
+    func block(_ name: String) {
+        changeBlock(of: name) { try blockList.block(name, in: chatRoom) }
     }
 
-    private func setOtherUserStatus(_ status: FriendshipStatus) {
-        guard let otherUserId = chatRoom.otherUserId,
-              let currentUserId = getCurrentUserId() else {
-            friendsLogger.warning("Missing user information for blocking or unblocking")
-            return
-        }
+    func unblock(_ name: String) {
+        changeBlock(of: name) { try blockList.unblock(name, in: chatRoom) }
+    }
 
+    private func changeBlock(of name: String, _ change: () throws -> Void) {
         do {
-            guard let friendship = try friendships.friendship(ownedBy: currentUserId, friendId: otherUserId) else { return }
-            try friendships.setStatus(status, of: friendship)
-            isBlocked = status == .blocked
-            isFriend = status == .accepted
-            NotificationCenter.default.post(name: .friendshipStatusChanged, object: nil, userInfo: ["friendId": otherUserId])
+            try change()
+            checkIfFriend()
+            loadSenderStandings()
+            NotificationCenter.default.post(name: .friendshipStatusChanged, object: nil)
         } catch {
+            friendsLogger.error("Failed to change a block: \(error.localizedDescription, privacy: .public)")
             viewModel?.errorMessage = languageManager.string("Failed to block user. Please try again.")
         }
     }
@@ -214,7 +213,7 @@ extension ChatView {
             return
         }
         if chatRoom.memberNames.contains(sender) {
-            profileMember = (sender, getCurrentUserId().flatMap { try? friendships.friendship(ownedBy: $0, named: sender) })
+            profileMember = (sender, getCurrentUserId().flatMap { try? friendships.friendship(ownedBy: $0, named: sender) }.flatMap { $0.status == .stranger ? nil : $0 })
         } else {
             profileMember = nil
         }
