@@ -167,6 +167,30 @@ class Message {
         self.editedAt = nil
     }
 
+    /// Applies the chat's options to a message going out in it. Currently that's the
+    /// disappearing-message timer, which covers every message type sent while it is on.
+    func applyOptions(of room: ChatRoom) {
+        guard room.disappearingDuration > 0 else { return }
+        isDisappearing = true
+        disappearAfterSeconds = room.disappearingDuration
+    }
+
+    /// What the chat list shows when this is the newest message: the text, or for anything else
+    /// what kind of message it is, in the app's language.
+    var previewText: String {
+        switch messageType {
+        case .image: AppLocalization.string("Photo sent")
+        case .audio: AppLocalization.string("Voice message")
+        case .file: AppLocalization.string("Sent a file")
+        case .video: AppLocalization.string("Sent a video")
+        case .location: AppLocalization.string(LocalizedStringResource(
+            "preview.locationShared", defaultValue: "Location shared",
+            comment: "Chat list preview after the user shares their location"
+        ))
+        case .text, .deleted: text
+        }
+    }
+
     // 반응 관련 메서드들
     func addReaction(_ emoji: String, from userId: String) {
         var users = reactions[emoji] ?? []

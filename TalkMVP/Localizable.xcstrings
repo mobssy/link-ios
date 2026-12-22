@@ -686,6 +686,41 @@
         }
       }
     },
+    "Apple Intelligence couldn't write this summary, so it was put together by rules." : {
+      "comment" : "Under a chat summary that the on-device model didn't write.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence no pudo escribir este resumen, así que se elaboró con reglas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligenceで要約を作成できなかったため、ルールに基づいてまとめました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence로 요약을 쓰지 못해 규칙으로 정리했어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple 智能无法撰写此摘要，因此按规则整理而成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence 無法撰寫這份摘要，因此依規則整理而成。"
+          }
+        }
+      }
+    },
     "Couldn't get your location. Please try again." : {
       "comment" : "Error shown when the location to share could not be read.",
       "localizations" : {
@@ -717,6 +752,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法取得你的位置。請再試一次。"
+          }
+        }
+      }
+    },
+    "Not a friend" : {
+      "comment" : "Status of someone you unblocked who was never your friend",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es tu amigo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "友だちではありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "친구 아님"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不是好友"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不是好友"
           }
         }
       }

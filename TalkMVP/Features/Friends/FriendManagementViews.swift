@@ -88,7 +88,7 @@ struct BlockedFriendRow: View {
     }
 
     private func unblockFriend() {
-        try? repository.setStatus(.accepted, of: friendship)
+        try? repository.unblock(friendship)
     }
 }
 

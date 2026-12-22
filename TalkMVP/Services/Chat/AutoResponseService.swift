@@ -5,15 +5,14 @@
 //
 
 import Foundation
+import SwiftData
 
 /// Produces the simulated reply from the other side of a conversation.
 @MainActor
 protocol AutoResponding {
-    func generateResponse(
-        for chatRoom: ChatRoom,
-        onTypingChange: @escaping (Bool) -> Void,
-        onMessage: @escaping (Message) -> Void
-    ) async throws
+    /// Has the other side answer. The reply is saved, shown in the chat if it is open, and
+    /// counted as unread if the user isn't looking at it.
+    func generateResponse(for chatRoom: ChatRoom, onTypingChange: @escaping (Bool) -> Void) async throws
 }
 
 @MainActor
@@ -38,6 +37,9 @@ final class AutoResponseService: AutoResponding {
     private let pickMember: ([String]) -> String?
     /// The language a member writes in, when it isn't the chat's.
     private let memberLanguage: (String) -> String?
+    /// Whether the chat's owner has blocked someone, by name. Blocked people don't write.
+    private let isBlocked: (String, ChatRoom) -> Bool
+    private let openChats: OpenChats
     /// How many recent messages the writers see.
     private let historyLimit = 12
 
@@ -47,7 +49,9 @@ final class AutoResponseService: AutoResponding {
         writers: [any ReplyWriting] = [OnDeviceReplyWriter(), CannedReplyWriter()],
         pacing: Pacing = .natural,
         pickMember: @escaping ([String]) -> String? = { $0.randomElement() },
-        memberLanguage: @escaping (String) -> String? = { _ in nil }
+        memberLanguage: @escaping (String) -> String? = { _ in nil },
+        isBlocked: @escaping (String, ChatRoom) -> Bool = { _, _ in false },
+        openChats: OpenChats? = nil
     ) {
         self.messageRepository = messageRepository
         self.chatRoomRepository = chatRoomRepository
@@ -55,22 +59,34 @@ final class AutoResponseService: AutoResponding {
         self.pacing = pacing
         self.pickMember = pickMember
         self.memberLanguage = memberLanguage
+        self.isBlocked = isBlocked
+        self.openChats = openChats ?? .shared
     }
 
-    func generateResponse(
-        for chatRoom: ChatRoom,
-        onTypingChange: @escaping (Bool) -> Void,
-        onMessage: @escaping (Message) -> Void
-    ) async throws {
+    /// The one the app uses, on its own store.
+    static func standard(modelContext: ModelContext) -> AutoResponseService {
+        let blockList = BlockList(friendships: LocalFriendshipRepository(modelContext: modelContext))
+        return AutoResponseService(
+            messageRepository: LocalMessageRepository(modelContext: modelContext),
+            chatRoomRepository: LocalChatRoomRepository(modelContext: modelContext),
+            memberLanguage: TestData.language(of:),
+            isBlocked: blockList.isBlocked(_:in:)
+        )
+    }
+
+    func generateResponse(for chatRoom: ChatRoom, onTypingChange: @escaping (Bool) -> Void) async throws {
+        let roomID = chatRoom.id
         try await Task.sleep(for: .seconds(Double.random(in: pacing.reading)))
-        let conversation = try await messageRepository
-            .fetchMessages(for: chatRoom.id.uuidString, limit: historyLimit, before: nil)
-            .map(SummaryMessage.init)
+        // The chat can be deleted while the other side is "reading" or "typing".
+        guard try await chatRoomRepository.fetchChatRoom(by: roomID) != nil,
+              let sender = chatRoom.otherSideSender(excluding: { isBlocked($0, chatRoom) }, pickingFrom: pickMember) else { return }
+        let conversation = SummaryMessage.conversation(
+            try await messageRepository.fetchMessages(for: roomID.uuidString, limit: historyLimit, before: nil)
+        )
 
         // "Typing…" covers the time the reply actually takes to write.
         onTypingChange(true)
         let typingStarted = ContinuousClock.now
-        let sender = chatRoom.otherSideSender(pickingFrom: pickMember)
         let text = await reply(to: conversation, as: sender, language: memberLanguage(sender))
         let typingLeft = Duration.seconds(Double.random(in: pacing.minimumTyping)) - (ContinuousClock.now - typingStarted)
         do {
@@ -80,21 +96,22 @@ final class AutoResponseService: AutoResponding {
             throw error
         }
         onTypingChange(false)
+        guard try await chatRoomRepository.fetchChatRoom(by: roomID) != nil, !isBlocked(sender, chatRoom) else { return }
 
         let response = Message(
             text: text,
             isFromCurrentUser: false,
             sender: sender,
-            chatRoomId: chatRoom.id.uuidString
+            chatRoomId: roomID.uuidString
         )
-        if chatRoom.disappearingDuration > 0 {
-            response.isDisappearing = true
-            response.disappearAfterSeconds = chatRoom.disappearingDuration
-        }
+        response.applyOptions(of: chatRoom)
 
         try await messageRepository.saveMessage(response)
         try await chatRoomRepository.updateChatRoom(chatRoom, lastMessage: text, timestamp: Date())
-        onMessage(response)
+        if !openChats.isBeingRead(roomID) {
+            try await chatRoomRepository.updateUnreadCount(for: roomID, count: chatRoom.unreadCount + 1)
+        }
+        openChats.chats(for: roomID).forEach { $0.receive(response) }
     }
 
     private func reply(to conversation: [SummaryMessage], as partner: String, language: String?) async -> String {

@@ -68,8 +68,8 @@ enum TestAccount {
         }
     }
 
-    /// Deletes every test account except `keep`, together with the friendships that belong to
-    /// them. Does not save.
+    /// Deletes every test account except `keep`, together with the friendships and chats that
+    /// belong to them; `OrphanedDataCleaner` then clears those chats' messages. Does not save.
     /// - Returns: How many accounts were deleted.
     @discardableResult
     static func removeAll(except keep: User?, in context: ModelContext) throws -> Int {
@@ -79,6 +79,9 @@ enum TestAccount {
         for friendship in try context.fetch(FetchDescriptor<Friendship>())
         where ids.contains(friendship.ownerUserId) || ids.contains(friendship.userId) || ids.contains(friendship.friendId) {
             context.delete(friendship)
+        }
+        for room in try context.fetch(FetchDescriptor<ChatRoom>()) where room.ownerUserId.map(ids.contains) ?? false {
+            context.delete(room)
         }
         extras.forEach(context.delete)
         return extras.count

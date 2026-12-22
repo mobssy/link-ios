@@ -38,14 +38,20 @@ extension ChatView {
 
     // Attachments go through the view model like text and voice messages, so the
     // sent message shows up in the conversation right away.
-    func sendPendingAttachment() {
+    func sendPendingAttachment(caption: String) {
         guard let attachment = pendingAttachment else { return }
+        defer {
+            pendingAttachment = nil
+            showingAttachmentPreview = false
+        }
 
         switch attachment {
         case .image(let image):
-            if let data = image.jpegData(compressionQuality: 0.8) {
-                viewModel?.sendImage(data)
+            guard let data = image.jpegData(compressionQuality: 0.8) else {
+                viewModel?.errorMessage = languageManager.string("Failed to send image.")
+                return
             }
+            viewModel?.sendImage(data)
         case .video(let data, let url):
             let fileExtension = url.pathExtension
             viewModel?.sendVideo(data, fileExtension: fileExtension.isEmpty ? AttachmentPreviewer.fallbackVideoExtension : fileExtension)
@@ -61,11 +67,10 @@ extension ChatView {
                 )
             } catch {
                 viewModel?.errorMessage = languageManager.string("Failed to save file.")
+                return
             }
         }
-
-        pendingAttachment = nil
-        showingAttachmentPreview = false
+        viewModel?.sendCaption(caption)
     }
 
     func cancelPendingAttachment() {

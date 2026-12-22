@@ -22,15 +22,16 @@ struct FriendRequestParty: Equatable {
 /// Protocol defining friendship data operations. Unlike the chat repositories these are
 /// synchronous: views call them straight from buttons and swipe actions.
 protocol FriendshipRepositoryProtocol {
-    /// Everything that involves the user: the friendships they own (friends, requests they
-    /// sent, hidden and blocked people) and the requests other people sent them.
-    func friendships(involving userId: String) throws -> [Friendship]
+    /// Every record the user owns: friends, requests they sent or received, hidden and blocked
+    /// people. The other side of each is that person's own record, and never the user's to see.
+    func friendships(ownedBy userId: String) throws -> [Friendship]
 
     /// The user's status with each person, by name, from one fetch: for screens that show many
     /// people at once, such as a conversation's bubbles or the chat list's rows.
     func statusesByName(ownedBy userId: String) throws -> [String: FriendshipStatus]
 
-    /// Every one of the user's own records for `friendId`, whatever its status.
+    /// Every one of the user's own records for `friendId`, whatever its status and whoever asked
+    /// whom.
     func friendships(ownedBy userId: String, friendId: String) throws -> [Friendship]
 
     /// The user's own record for `friendId`, if there is one.
@@ -40,19 +41,22 @@ protocol FriendshipRepositoryProtocol {
     /// only by name.
     func friendship(ownedBy userId: String, named name: String) throws -> Friendship?
 
-    /// Saves the sender's pending request and the receiver's mirror of it together. If saving
-    /// fails neither is kept, so a request never half exists.
+    /// Saves the request for both sides together: as sent among the sender's records, as received
+    /// among the receiver's. If saving fails neither is kept, so a request never half exists.
     func sendRequest(from sender: FriendRequestParty, to receiver: FriendRequestParty) throws
 
     /// Adds friendships the user already has, such as sample or imported friends.
     func addFriendships(_ friendships: [Friendship]) throws
 
     func setStatus(_ status: FriendshipStatus, of friendship: Friendship) throws
+    /// Undoes a block: a friend is a friend again, a stranger a stranger.
+    func unblock(_ friendship: Friendship) throws
     /// Adds the friend to the owner's favorites, or removes them. Adding beyond
     /// `PinLimits.favoriteFriends` is refused and changes nothing; favorites made before the
     /// limit existed stay until removed.
     func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws -> LimitedChange
     func setNotificationsEnabled(_ isEnabled: Bool, of friendship: Friendship) throws
+    /// Deletes the records, and for a request the user takes back the receiver's record of it.
     func delete(_ friendships: [Friendship]) throws
 }
 
@@ -65,10 +69,8 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
         self.modelContext = modelContext
     }
 
-    func friendships(involving userId: String) throws -> [Friendship] {
-        try fetch(FetchDescriptor<Friendship>(predicate: #Predicate { f in
-            f.ownerUserId == userId || f.friendId == userId
-        }))
+    func friendships(ownedBy userId: String) throws -> [Friendship] {
+        try fetch(FetchDescriptor<Friendship>(predicate: #Predicate { $0.ownerUserId == userId }))
     }
 
     func statusesByName(ownedBy userId: String) throws -> [String: FriendshipStatus] {
@@ -81,17 +83,14 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
     }
 
     func friendships(ownedBy userId: String, friendId: String) throws -> [Friendship] {
+        // Someone whose request the user received is in `userId`, everyone else in `friendId`.
         try fetch(FetchDescriptor<Friendship>(predicate: #Predicate { f in
-            f.ownerUserId == userId && f.friendId == friendId
+            f.ownerUserId == userId && (f.friendId == friendId || f.userId == friendId)
         }))
     }
 
     func friendship(ownedBy userId: String, friendId: String) throws -> Friendship? {
-        var descriptor = FetchDescriptor<Friendship>(predicate: #Predicate { f in
-            f.ownerUserId == userId && f.friendId == friendId
-        })
-        descriptor.fetchLimit = 1
-        return try fetch(descriptor).first
+        try friendships(ownedBy: userId, friendId: friendId).first
     }
 
     func friendship(ownedBy userId: String, named name: String) throws -> Friendship? {
@@ -105,7 +104,8 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
 
     func sendRequest(from sender: FriendRequestParty, to receiver: FriendRequestParty) throws {
         let outgoing = Friendship(userId: sender.id, friendId: receiver.id, friendName: receiver.name, friendEmail: receiver.email)
-        let mirror = Friendship(userId: receiver.id, friendId: sender.id, friendName: sender.name, friendEmail: sender.email)
+        let mirror = Friendship(userId: sender.id, friendId: receiver.id, friendName: sender.name, friendEmail: sender.email)
+        mirror.ownerUserId = receiver.id
         modelContext.insert(outgoing)
         modelContext.insert(mirror)
         do {
@@ -128,6 +128,10 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
         try save("change a friendship's status")
     }
 
+    func unblock(_ friendship: Friendship) throws {
+        try setStatus(friendship.isBlockOnly ? .stranger : .accepted, of: friendship)
+    }
+
     func setFavorite(_ isFavorite: Bool, of friendship: Friendship) throws -> LimitedChange {
         guard isFavorite != friendship.isFavorite else { return .applied }
         if isFavorite {
@@ -148,6 +152,13 @@ final class LocalFriendshipRepository: FriendshipRepositoryProtocol {
     }
 
     func delete(_ friendships: [Friendship]) throws {
+        // A request taken back is gone for the person it was sent to as well.
+        for request in friendships where request.isSentRequest {
+            let sender = request.userId, receiver = request.friendId
+            try fetch(FetchDescriptor<Friendship>(predicate: #Predicate {
+                $0.ownerUserId == receiver && $0.userId == sender
+            })).filter(\.isReceivedRequest).forEach(modelContext.delete)
+        }
         friendships.forEach(modelContext.delete)
         try save("delete friendships")
     }

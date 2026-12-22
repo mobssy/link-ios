@@ -54,6 +54,9 @@ class Friendship {
     var ownerUserId: String
     var isFavorite: Bool = false // 즐겨찾기 여부
     var notificationsEnabled: Bool = true // 알림 활성화 여부
+    /// Whether the record exists only because the user blocked someone who wasn't a friend, so
+    /// unblocking doesn't make them one.
+    var isBlockOnly: Bool = false
 
     init(userId: String, friendId: String, friendName: String, friendEmail: String, status: FriendshipStatus = .pending) {
         self.id = UUID()
@@ -74,6 +77,12 @@ class Friendship {
     func otherUserId(currentUserId: String) -> String {
         friendId == currentUserId ? userId : friendId
     }
+
+    /// A request its owner sent, still waiting for the other person.
+    var isSentRequest: Bool { status == .pending && userId == ownerUserId }
+
+    /// A request its owner received and hasn't answered.
+    var isReceivedRequest: Bool { status == .pending && friendId == ownerUserId }
 }
 
 enum FriendshipStatus: String, Codable, CaseIterable {
@@ -81,6 +90,8 @@ enum FriendshipStatus: String, Codable, CaseIterable {
     case accepted = "accepted"
     case hidden = "hidden"
     case blocked = "blocked"
+    /// No relation: someone who wasn't a friend, blocked and then unblocked.
+    case stranger = "stranger"
 }
 
 /// How the signed-in user stands with someone, as the chat screens show it: hidden and blocked
@@ -92,7 +103,7 @@ enum FriendStanding: Equatable {
         switch status {
         case .accepted: self = .friend
         case .pending: self = .requested
-        case .blocked, .hidden, nil: self = .stranger
+        case .blocked, .hidden, .stranger, nil: self = .stranger
         }
     }
 }

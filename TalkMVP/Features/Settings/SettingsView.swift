@@ -189,7 +189,8 @@ struct SettingsView: View {
                         await notificationManager.requestPermission()
                     }
                     // 읽지 않은 메시지 총합을 계산하여 배지 복원
-                    let descriptor = FetchDescriptor<ChatRoom>()
+                    let ownerId = authManager.currentUserID
+                    let descriptor = FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.ownerUserId == ownerId })
                     let rooms = (try? modelContext.fetch(descriptor)) ?? []
                     let totalUnread = rooms.map { $0.unreadCount }.reduce(0, +)
                     notificationManager.updateBadgeCount(totalUnread)

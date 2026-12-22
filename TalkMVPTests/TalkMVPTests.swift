@@ -188,19 +188,20 @@ struct ChatRoomRepositoryTests {
         return ModelContext(container)
     }
 
-    @Test("Chat rooms are fetched newest-first by timestamp")
+    @Test("An account's chat rooms are fetched newest-first by timestamp")
     func fetchChatRoomsSortedNewestFirst() async throws {
         let repo = LocalChatRoomRepository(modelContext: try makeContext())
 
-        let older = ChatRoom(name: "Older")
+        let older = ChatRoom(name: "Older", ownerUserId: "me")
         older.timestamp = Date().addingTimeInterval(-100)
-        let newer = ChatRoom(name: "Newer")
+        let newer = ChatRoom(name: "Newer", ownerUserId: "me")
         newer.timestamp = Date()
 
         try await repo.saveChatRoom(older)
         try await repo.saveChatRoom(newer)
+        try await repo.saveChatRoom(ChatRoom(name: "Someone else's", ownerUserId: "other"))
 
-        let rooms = try await repo.fetchChatRooms()
+        let rooms = try await repo.fetchChatRooms(ownedBy: "me")
 
         #expect(rooms.map(\.name) == ["Newer", "Older"])
     }
@@ -248,11 +249,11 @@ struct ChatRoomRepositoryTests {
     @Test("Deleting a chat room removes it from subsequent fetches")
     func deleteChatRoomRemovesIt() async throws {
         let repo = LocalChatRoomRepository(modelContext: try makeContext())
-        let room = ChatRoom(name: "To Delete")
+        let room = ChatRoom(name: "To Delete", ownerUserId: "me")
         try await repo.saveChatRoom(room)
 
         try await repo.deleteChatRoom(room)
-        let rooms = try await repo.fetchChatRooms()
+        let rooms = try await repo.fetchChatRooms(ownedBy: "me")
 
         #expect(rooms.isEmpty)
     }
@@ -262,16 +263,45 @@ struct ChatRoomRepositoryTests {
         let context = try makeContext()
         let repo = LocalChatRoomRepository(modelContext: context)
 
-        let first = try await repo.directChatRoom(withUserId: "friend-1", name: "Mina", email: "mina@example.com")
-        let again = try await repo.directChatRoom(withUserId: "friend-1", name: "Mina", email: "mina@example.com")
-        let other = try await repo.directChatRoom(withUserId: "friend-2", name: "Joon", email: nil)
+        let first = try await repo.directChatRoom(ownedBy: "me", withUserId: "friend-1", name: "Mina", email: "mina@example.com")
+        let again = try await repo.directChatRoom(ownedBy: "me", withUserId: "friend-1", name: "Mina", email: "mina@example.com")
+        let other = try await repo.directChatRoom(ownedBy: "me", withUserId: "friend-2", name: "Joon", email: nil)
 
         #expect(first.id == again.id)
         #expect(first.id != other.id)
         #expect(first.name == "Mina")
         #expect(first.otherUserId == "friend-1")
         #expect(first.otherUserEmail == "mina@example.com")
-        #expect(try await repo.fetchChatRooms().count == 2)
+        #expect(try await repo.fetchChatRooms(ownedBy: "me").count == 2)
+
+        let theirs = try await repo.directChatRoom(ownedBy: "other", withUserId: "friend-1", name: "Mina", email: "mina@example.com")
+        #expect(theirs.id != first.id, "another account on the device has its own chat with the same person")
+    }
+
+    @Test("The preview moves to the newest message that was sent, by kind, and empties with the chat")
+    func previewFollowsTheNewestMessage() async throws {
+        let context = try makeContext()
+        let repo = LocalChatRoomRepository(modelContext: context)
+        let room = ChatRoom(name: "Mina")
+        try await repo.saveChatRoom(room)
+        let photo = Message(imageData: Data([0x01]), isFromCurrentUser: true, chatRoomId: room.id.uuidString)
+        photo.timestamp = Date(timeIntervalSince1970: 1_000)
+        let scheduled = Message(text: "later", isFromCurrentUser: true, chatRoomId: room.id.uuidString)
+        scheduled.isPendingScheduled = true
+        context.insert(photo)
+        context.insert(scheduled)
+        try context.save()
+
+        try await repo.refreshPreview(of: room)
+        #expect(room.lastMessage == photo.previewText)
+        #expect(room.lastMessage != photo.text, "words, not the camera emoji the message carries")
+        #expect(room.timestamp == photo.timestamp)
+
+        context.delete(photo)
+        try context.save()
+        try await repo.refreshPreview(of: room)
+        #expect(room.lastMessage.isEmpty)
+        #expect(room.timestamp == Date(timeIntervalSince1970: 1_000), "an emptied chat keeps its place")
     }
 
     @Test("Deleting a chat room also deletes its messages, and only its messages")
@@ -328,6 +358,10 @@ struct FriendshipTests {
         let sent = Friendship(userId: "me", friendId: "them", friendName: "Them", friendEmail: "t@example.com")
         let received = Friendship(userId: "them", friendId: "me", friendName: "Them", friendEmail: "t@example.com")
 
+        received.ownerUserId = "me"
+
+        #expect(sent.isSentRequest && !sent.isReceivedRequest)
+        #expect(received.isReceivedRequest && !received.isSentRequest)
         #expect(sent.otherUserId(currentUserId: "me") == "them")
         #expect(received.otherUserId(currentUserId: "me") == "them")
     }
@@ -515,6 +549,7 @@ struct OrphanedDataCleanerTests {
         for user in [signedIn, newer, real] {
             context.insert(user)
             context.insert(Friendship(userId: user.id.uuidString, friendId: UUID().uuidString, friendName: "A", friendEmail: "a@example.com", status: .accepted))
+            context.insert(ChatRoom(name: user.displayName, ownerUserId: user.id.uuidString))
         }
         try context.save()
         let files = DiskAttachmentFileStore(documentsDirectory: try makeTemporaryDocuments())
@@ -524,6 +559,7 @@ struct OrphanedDataCleanerTests {
         #expect(result.deletedTestAccounts == 1)
         #expect(Set(try context.fetch(FetchDescriptor<User>()).map(\.id)) == [signedIn.id, real.id])
         #expect(Set(try context.fetch(FetchDescriptor<Friendship>()).map(\.ownerUserId)) == [signedIn.id.uuidString, real.id.uuidString])
+        #expect(Set(try context.fetch(FetchDescriptor<ChatRoom>()).map(\.name)) == ["Now", "Jordan"])
     }
 
     @Test("Messages of deleted rooms and their files are removed; live rooms keep theirs")
@@ -971,6 +1007,26 @@ struct AuthManagerTests {
         #expect(try context.fetchCount(FetchDescriptor<Friendship>()) == realFriendships + 1, "the tester keeps one friend A, no duplicate")
     }
 
+    @Test("Chats from before they had owners go to the first account that uses the app, not to the next")
+    func unownedChatsAreAdopted() async throws {
+        let context = try makeContext()
+        let old = ChatRoom(name: "Old chat")
+        context.insert(old)
+        try context.save()
+        let manager = makeManager(context)
+        #expect(old.ownerUserId == nil, "nobody is signed in")
+
+        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
+        let jordan = try #require(manager.currentUserID)
+        #expect(old.ownerUserId == jordan)
+
+        manager.signOut()
+        #expect(manager.currentUserID == nil)
+        await manager.signUp(username: "sam", displayName: "Sam", email: "sam@example.com", password: "secret1")
+        #expect(manager.currentUserID != jordan)
+        #expect(old.ownerUserId == jordan)
+    }
+
     @Test("Deleting the account wipes local data and attachment files and ends the session")
     func deleteAccountWipesLocalData() async throws {
         let context = try makeContext()
@@ -1206,7 +1262,8 @@ struct VoiceTranscriptionTests {
 @Suite("Siri and Shortcuts actions")
 struct ChatIntentActionsTests {
     private let context: ModelContext
-    private let room = ChatRoom(name: "Family Group")
+    private let me = User(username: "tester", displayName: "Tester", email: "test@example.com", isCurrentUser: true)
+    private let room: ChatRoom
 
     init() throws {
         let container = try ModelContainer(
@@ -1214,12 +1271,13 @@ struct ChatIntentActionsTests {
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         context = ModelContext(container)
+        room = ChatRoom(name: "Family Group", ownerUserId: me.id.uuidString)
         context.insert(room)
         try context.save()
     }
 
     private func signIn() throws {
-        context.insert(User(username: "tester", displayName: "Tester", email: "test@example.com", isCurrentUser: true))
+        context.insert(me)
         try context.save()
     }
 
@@ -1255,6 +1313,7 @@ struct ChatIntentActionsTests {
 
     @Test("The reply card's intents find a chat by its id as text, and nothing else")
     func roomByIDText() throws {
+        try signIn()
         #expect(try actions().room(id: room.id.uuidString).id == room.id)
         #expect(try actions().room(id: room.id.uuidString.lowercased()).id == room.id)
         #expect(throws: ChatIntentError.chatNotFound) { try actions().room(id: UUID().uuidString) }
@@ -1264,10 +1323,11 @@ struct ChatIntentActionsTests {
 
     @Test("People are listed once whatever the case of their name, and filtered by part of it")
     func peopleAreDeduplicatedAndFiltered() throws {
-        let trip = ChatRoom(name: "Family Trip", profileImage: ChatRoom.groupSymbol)
+        try signIn()
+        let trip = ChatRoom(name: "Family Trip", profileImage: ChatRoom.groupSymbol, ownerUserId: me.id.uuidString)
         trip.memberNames = ["Emma Kang", "한서연"]
         trip.timestamp = Date()
-        let emma = ChatRoom(name: "emma kang ")
+        let emma = ChatRoom(name: "emma kang ", ownerUserId: me.id.uuidString)
         emma.timestamp = Date().addingTimeInterval(-60)
         room.timestamp = Date().addingTimeInterval(-120)
         context.insert(trip)
@@ -1380,7 +1440,7 @@ struct ChatIntentActionsTests {
     @Test("An edit of another chat's draft doesn't stop this reply")
     func editOfAnotherChatStillSends() async throws {
         try signIn()
-        let other = ChatRoom(name: "Study Group")
+        let other = ChatRoom(name: "Study Group", ownerUserId: me.id.uuidString)
         context.insert(other)
         try context.save()
         let probe = FlowProbe()
@@ -1438,18 +1498,19 @@ struct ChatIntentActionsTests {
 
     @Test("Recipients are the members of a group, or the one person in a one-to-one chat")
     func recipientsOfRooms() {
-        let group = ChatRoom(name: "Study Group", profileImage: ChatRoom.groupSymbol)
+        let group = ChatRoom(name: "Study Group", profileImage: ChatRoom.groupSymbol, ownerUserId: me.id.uuidString)
         group.memberNames = ["Mina", "Joon"]
         #expect(ChatIntentActions.recipients(of: group) == ["Mina", "Joon"])
-        #expect(ChatIntentActions.recipients(of: ChatRoom(name: "김민지")) == ["김민지"])
-        #expect(ChatIntentActions.recipients(of: ChatRoom(name: "Empty", profileImage: ChatRoom.groupSymbol)) == [])
+        #expect(ChatIntentActions.recipients(of: ChatRoom(name: "김민지", ownerUserId: me.id.uuidString)) == ["김민지"])
+        #expect(ChatIntentActions.recipients(of: ChatRoom(name: "Empty", profileImage: ChatRoom.groupSymbol, ownerUserId: me.id.uuidString)) == [])
     }
 
     @Test("Siri's person finds the one-to-one chat with that name, not a group they are in")
     func destinationPersonFindsOneToOne() throws {
-        let group = ChatRoom(name: "Trip", profileImage: ChatRoom.groupSymbol)
+        try signIn()
+        let group = ChatRoom(name: "Trip", profileImage: ChatRoom.groupSymbol, ownerUserId: me.id.uuidString)
         group.memberNames = ["Emma Kang"]
-        let emma = ChatRoom(name: "Emma Kang")
+        let emma = ChatRoom(name: "Emma Kang", ownerUserId: me.id.uuidString)
         context.insert(group)
         context.insert(emma)
         try context.save()
@@ -1459,9 +1520,10 @@ struct ChatIntentActionsTests {
 
     @Test("Several people find the group whose members are exactly those people")
     func destinationPeopleFindGroup() throws {
-        let bigger = ChatRoom(name: "Everyone", profileImage: ChatRoom.groupSymbol)
+        try signIn()
+        let bigger = ChatRoom(name: "Everyone", profileImage: ChatRoom.groupSymbol, ownerUserId: me.id.uuidString)
         bigger.memberNames = ["Emma Kang", "한서연", "강민재"]
-        let trip = ChatRoom(name: "Family Trip", profileImage: ChatRoom.groupSymbol)
+        let trip = ChatRoom(name: "Family Trip", profileImage: ChatRoom.groupSymbol, ownerUserId: me.id.uuidString)
         trip.memberNames = ["Emma Kang", "한서연"]
         context.insert(bigger)
         context.insert(trip)
@@ -1472,6 +1534,7 @@ struct ChatIntentActionsTests {
 
     @Test("People with no chat of their own, or no one at all, find no chat")
     func destinationWithoutAChatIsNotFound() throws {
+        try signIn()
         #expect(throws: ChatIntentError.chatNotFound) { try actions().room(forPeople: ["Nobody"]) }
         #expect(throws: ChatIntentError.chatNotFound) { try actions().room(forPeople: ["Emma Kang", "Nobody"]) }
         #expect(throws: ChatIntentError.chatNotFound) { try actions().room(forPeople: []) }
@@ -1492,7 +1555,8 @@ struct ChatIntentActionsTests {
 
     @Test("Chats are found by part of their name, most recent first")
     func roomsMatchByName() throws {
-        let older = ChatRoom(name: "Study Group")
+        try signIn()
+        let older = ChatRoom(name: "Study Group", ownerUserId: me.id.uuidString)
         older.timestamp = Date().addingTimeInterval(-3600)
         room.timestamp = Date()
         context.insert(older)
@@ -1518,6 +1582,20 @@ struct ChatIntentActionsTests {
     ] as [([String], String)])
     func summaryLanguage(preferred: [String], expected: String) {
         #expect(ChatIntentActions.summaryLanguage(for: preferred) == expected)
+    }
+
+    @Test("Siri reaches only the signed-in account's chats")
+    func otherAccountsChatsAreOutOfReach() throws {
+        try signIn()
+        let theirs = ChatRoom(name: "Their Group", ownerUserId: UUID().uuidString)
+        context.insert(theirs)
+        let message = Message(text: "private", isFromCurrentUser: false, chatRoomId: theirs.id.uuidString)
+        context.insert(message)
+        try context.save()
+
+        #expect(try actions().rooms().map(\.name) == ["Family Group"])
+        #expect(throws: ChatIntentError.chatNotFound) { try actions().room(id: theirs.id) }
+        #expect(try actions().messages(ids: [message.id]).isEmpty)
     }
 }
 
@@ -1932,8 +2010,12 @@ private actor RecordingReplyWriter: ReplyWriting {
 struct AutoReplyTests {
     private let context: ModelContext
     private let room = ChatRoom(name: "Mina")
+    private let openChats = OpenChats()
+    private let screen: FakeOpenChat
 
     init() throws {
+        screen = FakeOpenChat(roomID: room.id)
+        openChats.register(screen)
         let container = try ModelContainer(
             for: Message.self, ChatRoom.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
@@ -1945,7 +2027,8 @@ struct AutoReplyTests {
 
     private func service(
         _ writers: [any ReplyWriting], pickMember: @escaping ([String]) -> String? = { $0.first },
-        memberLanguage: @escaping (String) -> String? = { _ in nil }
+        memberLanguage: @escaping (String) -> String? = { _ in nil },
+        isBlocked: @escaping (String, ChatRoom) -> Bool = { _, _ in false }
     ) -> AutoResponseService {
         AutoResponseService(
             messageRepository: LocalMessageRepository(modelContext: context),
@@ -1953,7 +2036,9 @@ struct AutoReplyTests {
             writers: writers,
             pacing: .immediate,
             pickMember: pickMember,
-            memberLanguage: memberLanguage
+            memberLanguage: memberLanguage,
+            isBlocked: isBlocked,
+            openChats: openChats
         )
     }
 
@@ -1968,18 +2053,73 @@ struct AutoReplyTests {
     func firstWrittenReplyIsSent() async throws {
         try say("Dinner at 7?", minutesAgo: 1)
         var typing: [Bool] = []
-        var shown: Message?
 
         try await service([FixedReplyWriter(text: nil), FixedReplyWriter(text: "Sounds good!"), FixedReplyWriter(text: "unused")])
-            .generateResponse(for: room, onTypingChange: { typing.append($0) }, onMessage: { shown = $0 })
+            .generateResponse(for: room, onTypingChange: { typing.append($0) })
 
         #expect(typing == [true, false])
-        #expect(shown?.text == "Sounds good!")
-        #expect(shown?.sender == "Mina")
-        #expect(shown?.isFromCurrentUser == false)
+        #expect(screen.received.first?.text == "Sounds good!")
+        #expect(screen.received.first?.sender == "Mina")
+        #expect(screen.received.first?.isFromCurrentUser == false)
         #expect(room.lastMessage == "Sounds good!")
         let saved = try await LocalMessageRepository(modelContext: context).fetchMessages(for: room.id.uuidString, limit: 10, before: nil)
         #expect(saved.map(\.text) == ["Dinner at 7?", "Sounds good!"])
+    }
+
+    @Test("A reply counts as unread unless the user is looking at the chat", arguments: [true, false])
+    func replyCountsAsUnread(isOnScreen: Bool) async throws {
+        screen.isOnScreen = isOnScreen
+        room.unreadCount = 1
+
+        try await service([FixedReplyWriter(text: "hey")]).generateResponse(for: room, onTypingChange: { _ in })
+
+        #expect(room.unreadCount == (isOnScreen ? 1 : 2))
+        #expect(screen.received.map(\.text) == ["hey"], "an open chat shows it even behind another tab")
+    }
+
+    @Test("A blocked person doesn't answer, and in a group someone else does")
+    func blockedPeopleDontAnswer() async throws {
+        let blocked: (String, ChatRoom) -> Bool = { name, _ in name == "Mina" || name == "Jisoo" }
+        var typing: [Bool] = []
+        try await service([FixedReplyWriter(text: "hey")], isBlocked: blocked).generateResponse(for: room, onTypingChange: { typing.append($0) })
+        #expect(screen.received.isEmpty && typing.isEmpty)
+
+        room.memberNames = ["Jisoo", "Minho"]
+        try await service([FixedReplyWriter(text: "hey")], isBlocked: blocked).generateResponse(for: room, onTypingChange: { _ in })
+        #expect(screen.received.map(\.sender) == ["Minho"])
+    }
+
+    @Test("Someone blocked while typing doesn't get their reply through")
+    func blockingWhileTyping() async throws {
+        var isBlocked = false
+        try await service([FixedReplyWriter(text: "hey")], isBlocked: { _, _ in isBlocked })
+            .generateResponse(for: room, onTypingChange: { typing in if typing { isBlocked = true } })
+        #expect(screen.received.isEmpty)
+        #expect(try context.fetchCount(FetchDescriptor<Message>()) == 0)
+    }
+
+    @Test("A chat deleted while the other side types gets no reply")
+    func chatDeletedMeanwhile() async throws {
+        let context = context, room = room
+        try await service([FixedReplyWriter(text: "hey")]).generateResponse(for: room, onTypingChange: { typing in
+            guard typing else { return }
+            context.delete(room)
+            try? context.save()
+        })
+        #expect(try context.fetchCount(FetchDescriptor<Message>()) == 0)
+    }
+
+    @Test("Writers don't see a message that is still scheduled")
+    func writersDontSeeScheduledMessages() async throws {
+        try say("first", minutesAgo: 3)
+        let later = Message(text: "surprise", isFromCurrentUser: true, chatRoomId: room.id.uuidString)
+        later.isPendingScheduled = true
+        context.insert(later)
+        let writer = RecordingReplyWriter()
+
+        try await service([writer]).generateResponse(for: room, onTypingChange: { _ in })
+
+        #expect(await writer.seen.map(\.text) == ["first"])
     }
 
     @Test("In a group chat a member answers, not the group")
@@ -1987,11 +2127,10 @@ struct AutoReplyTests {
         room.memberNames = ["Jisoo", "Minho"]
         try say("Dinner at 7?", minutesAgo: 1)
         let writer = RecordingReplyWriter()
-        var shown: Message?
 
-        try await service([writer], pickMember: { $0.last }).generateResponse(for: room, onTypingChange: { _ in }, onMessage: { shown = $0 })
+        try await service([writer], pickMember: { $0.last }).generateResponse(for: room, onTypingChange: { _ in })
 
-        #expect(shown?.sender == "Minho")
+        #expect(screen.received.first?.sender == "Minho")
         #expect(await writer.partner == "Minho")
     }
 
@@ -2002,7 +2141,7 @@ struct AutoReplyTests {
         let writer = RecordingReplyWriter()
 
         try await service([writer], pickMember: { $0.first }, memberLanguage: { $0 == "佐藤ゆき" ? "ja" : nil })
-            .generateResponse(for: room, onTypingChange: { _ in }, onMessage: { _ in })
+            .generateResponse(for: room, onTypingChange: { _ in })
 
         #expect(await writer.partner == "佐藤ゆき")
         #expect(await writer.language == "ja")
@@ -2027,8 +2166,10 @@ struct AutoReplyTests {
         #expect(oneToOne.otherSideSender() == "Mina")
         let group = ChatRoom(name: "Family")
         group.memberNames = ["Jisoo", "Minho"]
-        #expect(group.memberNames.contains(group.otherSideSender()))
+        #expect(["Jisoo", "Minho"].contains(group.otherSideSender()))
         #expect(group.otherSideSender(pickingFrom: { $0.first }) == "Jisoo")
+        #expect(group.otherSideSender(excluding: { $0 == "Jisoo" }, pickingFrom: { $0.first }) == "Minho")
+        #expect(group.otherSideSender(excluding: { _ in true }) == nil)
     }
 
     @Test("A room's person and group icons exist in SF Symbols")
@@ -2044,7 +2185,7 @@ struct AutoReplyTests {
         try say("third", minutesAgo: 1)
         let writer = RecordingReplyWriter()
 
-        try await service([writer]).generateResponse(for: room, onTypingChange: { _ in }, onMessage: { _ in })
+        try await service([writer]).generateResponse(for: room, onTypingChange: { _ in })
 
         #expect(await writer.seen.map(\.text) == ["first", "second", "third"])
     }
@@ -2053,12 +2194,11 @@ struct AutoReplyTests {
     func replyFollowsDisappearingSetting() async throws {
         room.disappearingDuration = 60
         try say("hi", minutesAgo: 1)
-        var shown: Message?
 
-        try await service([FixedReplyWriter(text: "hey")]).generateResponse(for: room, onTypingChange: { _ in }, onMessage: { shown = $0 })
+        try await service([FixedReplyWriter(text: "hey")]).generateResponse(for: room, onTypingChange: { _ in })
 
-        #expect(shown?.isDisappearing == true)
-        #expect(shown?.disappearAfterSeconds == 60)
+        #expect(screen.received.first?.isDisappearing == true)
+        #expect(screen.received.first?.disappearAfterSeconds == 60)
     }
 
     @Test("Stock replies are in the language the user writes in", arguments: [
@@ -2116,12 +2256,24 @@ struct AutoReplyTests {
 // MARK: - ChatViewModel
 
 /// Stands in for the simulated reply so a test doesn't receive a message seconds later.
+/// Stands in for a chat's screen.
+@MainActor
+private final class FakeOpenChat: OpenChat {
+    let roomID: UUID
+    var isOnScreen = true
+    private(set) var received: [Message] = []
+    private(set) var sent: [Message] = []
+
+    init(roomID: UUID) { self.roomID = roomID }
+    func receive(_ message: Message) { received.append(message) }
+    func showSent(_ scheduled: [Message]) { sent += scheduled }
+}
+
 @MainActor
 private struct SilentAutoResponder: AutoResponding {
     func generateResponse(
         for chatRoom: ChatRoom,
-        onTypingChange: @escaping (Bool) -> Void,
-        onMessage: @escaping (Message) -> Void
+        onTypingChange: @escaping (Bool) -> Void
     ) async throws {}
 }
 
@@ -2133,8 +2285,7 @@ private final class RecordingAutoResponder: AutoResponding {
 
     func generateResponse(
         for chatRoom: ChatRoom,
-        onTypingChange: @escaping (Bool) -> Void,
-        onMessage: @escaping (Message) -> Void
+        onTypingChange: @escaping (Bool) -> Void
     ) async throws {
         lastMessageWhenAsked.append(viewModel?.messages.last.map(SummaryMessage.init))
     }
@@ -2532,37 +2683,104 @@ struct ChatViewModelTests {
         let viewModel = makeViewModel(context, room: room)
 
         await viewModel.scheduleMessage("  good morning ", sendAt: Date().addingTimeInterval(3600))?.value
-        viewModel.sendDueScheduledMessages()
 
         let pending = try #require(viewModel.messages.first)
         #expect(pending.text == "good morning")
         #expect(pending.isPendingScheduled)
-        #expect(try context.fetchCount(FetchDescriptor<Message>()) == 1)
+        #expect(room.lastMessage.isEmpty)
+        #expect(await viewModel.recentConversation(limit: 10).isEmpty, "the AI features don't read it yet")
+        viewModel.markSentMessagesAsRead()
+        #expect(!pending.isRead)
+    }
+
+    @Test("A scheduled message that went out moves to the end of the open chat, and is answered")
+    func sentScheduledMessageMoves() async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        let responder = RecordingAutoResponder()
+        let viewModel = makeViewModel(context, room: room, autoResponder: responder)
+        await viewModel.scheduleMessage("good morning", sendAt: Date().addingTimeInterval(60))?.value
+        viewModel.newMessageText = "typed meanwhile"
+        await viewModel.sendMessage()?.value
+        let scheduled = try #require(viewModel.messages.first { $0.isPendingScheduled })
+        _ = await eventually { responder.lastMessageWhenAsked.count == 1 }
+
+        scheduled.isPendingScheduled = false
+        scheduled.timestamp = Date().addingTimeInterval(61)
+        viewModel.showSent([scheduled])
+
+        #expect(viewModel.messages.map(\.text) == ["typed meanwhile", "good morning"])
+        #expect(await eventually { responder.lastMessageWhenAsked.count == 2 })
+    }
+
+    @Test("A caption is sent as its own message after the photo, and the two get one answer")
+    func captionFollowsThePhoto() async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        let responder = RecordingAutoResponder()
+        let viewModel = makeViewModel(context, room: room, autoResponder: responder)
+
+        let photo = viewModel.sendImage(Data([0x01]))
+        await viewModel.sendCaption("  our dog ")?.value
+        await photo.value
+
+        #expect(viewModel.messages.map(\.messageType) == [.image, .text])
+        #expect(viewModel.messages.last?.text == "our dog")
+        #expect(room.lastMessage == "our dog")
+        #expect(viewModel.sendCaption("  ") == nil)
+        #expect(await eventually { responder.lastMessageWhenAsked.count == 1 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(responder.lastMessageWhenAsked.count == 1)
+    }
+
+    @Test("Deleting or editing the newest message updates the chat list preview")
+    func previewFollowsDeletionAndEditing() async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        let viewModel = makeViewModel(context, room: room)
+        for text in ["one", "two", "three"] {
+            viewModel.newMessageText = text
+            await viewModel.sendMessage()?.value
+        }
+
+        await viewModel.deleteMessage(viewModel.messages[2], forEveryone: true).value
+        #expect(room.lastMessage == "two")
+        await viewModel.deleteMessage(viewModel.messages[1]).value
+        #expect(room.lastMessage == "one")
+        await viewModel.editMessage(viewModel.messages[0], newText: "uno")?.value
+        #expect(room.lastMessage == "uno")
+        await viewModel.deleteExpiredMessages(viewModel.messages).value
         #expect(room.lastMessage.isEmpty)
     }
 
-    @Test("A due scheduled message is sent like a typed one: timer, preview and order")
-    func dueScheduledMessageIsSent() async throws {
+    @Test("Coming back to an open chat clears what arrived while another tab covered it")
+    func returningToTheChatClearsUnread() async throws {
         let context = try makeContext()
         let room = try makeRoom(in: context)
-        room.disappearingDuration = 60
         let viewModel = makeViewModel(context, room: room)
-        let sendAt = Date().addingTimeInterval(60)
-        await viewModel.scheduleMessage("good morning", sendAt: sendAt)?.value
-        viewModel.newMessageText = "typed meanwhile"
-        await viewModel.sendMessage()?.value
+        viewModel.appeared()
+        viewModel.disappeared()
+        #expect(!viewModel.isOnScreen)
+        _ = await eventually { room.unreadCount == 0 }
+        room.unreadCount = 2
 
-        let now = sendAt.addingTimeInterval(1)
-        await viewModel.sendDueScheduledMessages(now: now)?.value
+        viewModel.appeared()
 
-        let sent = try #require(viewModel.messages.last)
-        #expect(viewModel.messages.map(\.text) == ["typed meanwhile", "good morning"])
-        #expect(!sent.isPendingScheduled)
-        #expect(sent.scheduledFor == nil)
-        #expect(sent.timestamp == now)
-        #expect(sent.isDisappearing && sent.disappearAfterSeconds == 60)
-        #expect(room.lastMessage == "good morning")
-        #expect(room.timestamp == now)
+        #expect(viewModel.isOnScreen)
+        #expect(await eventually { room.unreadCount == 0 })
+    }
+
+    @Test("A reply that the first load already picked up isn't shown twice")
+    func receivedReplyIsShownOnce() async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        try receive("hey", in: room, context: context)
+        let viewModel = makeViewModel(context, room: room)
+        await viewModel.loadMessages()
+
+        viewModel.receive(try #require(viewModel.messages.first))
+
+        #expect(viewModel.messages.count == 1)
     }
 
     @Test("Reactions and bookmarks are saved")
@@ -2622,7 +2840,7 @@ struct AIServiceSummaryTests {
     ])
     func emptyConversation(language: String, expected: String) async {
         let summary = await AIService.shared.summarize(messages: [], targetLanguage: language)
-        #expect(summary == expected)
+        #expect(summary == ConversationSummary(text: expected, isFromModel: false))
     }
 }
 
@@ -3131,20 +3349,49 @@ struct FriendshipRepositoryTests {
         let outgoing = try #require(all.first { $0.ownerUserId == "me" })
         let mirror = try #require(all.first { $0.ownerUserId == "sam" })
         #expect(outgoing.friendId == "sam" && outgoing.friendName == "Sam" && outgoing.status == .pending)
-        #expect(mirror.friendId == "me" && mirror.friendName == "Jordan" && mirror.friendEmail == "jordan@example.com")
+        #expect(outgoing.isSentRequest && mirror.isReceivedRequest)
+        #expect(mirror.otherUserId(currentUserId: "sam") == "me" && mirror.friendName == "Jordan" && mirror.friendEmail == "jordan@example.com")
+        #expect(try repository.friendships(ownedBy: "me").map(\.friendName) == ["Sam"], "the sender doesn't get a request from themselves")
+        #expect(try repository.friendship(ownedBy: "sam", friendId: "me")?.id == mirror.id, "found by the sender's id")
     }
 
-    @Test("The user's list has what they own and requests sent to them, nobody else's")
-    func friendshipsInvolvingTheUser() throws {
+    @Test("Taking a request back removes it for the receiver too, and nothing else")
+    func deletingASentRequest() throws {
+        let sam = FriendRequestParty(id: "sam", name: "Sam", email: "sam@example.com")
+        try repository.sendRequest(from: me, to: sam)
+        try repository.sendRequest(from: FriendRequestParty(id: "ana", name: "Ana", email: ""), to: sam)
+
+        try repository.delete(try repository.friendships(ownedBy: "me"))
+
+        #expect(try repository.friendships(ownedBy: "me").isEmpty)
+        #expect(try repository.friendships(ownedBy: "sam").map(\.friendName) == ["Ana"])
+    }
+
+    @Test("Unblocking makes a friend a friend again and a stranger a stranger")
+    func unblocking() throws {
+        let friend = Friendship(userId: "me", friendId: "a", friendName: "Ana", friendEmail: "", status: .blocked)
+        let stranger = Friendship(userId: "me", friendId: "b", friendName: "Ben", friendEmail: "", status: .blocked)
+        stranger.isBlockOnly = true
+        try repository.addFriendships([friend, stranger])
+
+        try repository.unblock(friend)
+        try repository.unblock(stranger)
+
+        #expect(friend.status == .accepted)
+        #expect(stranger.status == .stranger)
+    }
+
+    @Test("The user's list has only what they own")
+    func friendshipsOfTheUser() throws {
         try repository.addFriendships([
             Friendship(userId: "me", friendId: "a", friendName: "A", friendEmail: "", status: .accepted),
             Friendship(userId: "b", friendId: "me", friendName: "B", friendEmail: "", status: .pending),
             Friendship(userId: "c", friendId: "d", friendName: "D", friendEmail: "", status: .accepted)
         ])
 
-        let names = Set(try repository.friendships(involving: "me").map(\.friendName))
+        let names = Set(try repository.friendships(ownedBy: "me").map(\.friendName))
 
-        #expect(names == ["A", "B"])
+        #expect(names == ["A"])
     }
 
     @Test("Statuses by name come from the user's own records, newest first")
@@ -3209,6 +3456,7 @@ struct FriendshipRepositoryTests {
         (FriendshipStatus?.none, FriendStanding.stranger),
         (.hidden, .stranger),
         (.blocked, .stranger),
+        (.stranger, .stranger),
         (.pending, .requested),
         (.accepted, .friend)
     ])
@@ -3394,6 +3642,25 @@ struct SenderLanguageTests {
         #expect(ConversationLanguage.of(sender: "Lucía", in: chat) == .spanish)
         #expect(ConversationLanguage.of(sender: nil, in: chat) == .spanish, "anyone but the reader: the latest")
         #expect(ConversationLanguage.of(sender: "Sam", in: chat) == nil, "nothing from them yet")
+    }
+
+    @Test("A message is translated only when it is clearly in another language than the reader's", arguments: [
+        ("好的，明天十点见。", "zh-Hans", false), ("好的，明天十点见。", "zh-Hant", true), ("好的，明天十点见。", "ko", true),
+        ("好的，明天十點見。", "zh-Hant", false), ("好的，明天十點見。", "zh-Hans", true),
+        ("好的", "zh-Hans", false), ("好的", "zh-Hant", false),
+        ("내일 봐요", "en", true), ("내일 봐요", "ko", false),
+        ("Hola", "en", true), ("Ciao, come stai? Ci vediamo domani", "en", true), ("See you at 7", "en", false),
+        ("ok", "ko", false), ("👍", "en", false),
+    ])
+    func needsTranslation(text: String, reader: String, expected: Bool) {
+        #expect(ConversationLanguage.needsTranslation(text, into: reader) == expected)
+    }
+
+    @Test("The model is told a language's name however its code is written", arguments: [
+        ("zh-Hans", "Chinese (Simplified)"), ("zh-hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)"), ("ko", "Korean")
+    ])
+    func languageNames(code: String, name: String) {
+        #expect(TranslationLanguage.name(for: code) == name)
     }
 }
 
@@ -3640,25 +3907,6 @@ struct ChatBackgroundAppearanceTests {
         #expect(ChatBackgroundAppearance.colorScheme(imageData: photo(.white)) == .light)
         #expect(ChatBackgroundAppearance.colorScheme(imageData: photo(.black)) == .dark)
         #expect(ChatBackgroundAppearance.colorScheme(imageData: Data([1, 2, 3])) == nil)
-    }
-
-    @Test("A message is translated only when it is clearly in another language than the reader's", arguments: [
-        ("好的，明天十点见。", "zh-Hans", false), ("好的，明天十点见。", "zh-Hant", true), ("好的，明天十点见。", "ko", true),
-        ("好的，明天十點見。", "zh-Hant", false), ("好的，明天十點見。", "zh-Hans", true),
-        ("好的", "zh-Hans", false), ("好的", "zh-Hant", false),
-        ("내일 봐요", "en", true), ("내일 봐요", "ko", false),
-        ("Hola", "en", true), ("Ciao, come stai? Ci vediamo domani", "en", true), ("See you at 7", "en", false),
-        ("ok", "ko", false), ("👍", "en", false),
-    ])
-    func needsTranslation(text: String, reader: String, expected: Bool) {
-        #expect(ConversationLanguage.needsTranslation(text, into: reader) == expected)
-    }
-
-    @Test("The model is told a language's name however its code is written", arguments: [
-        ("zh-Hans", "Chinese (Simplified)"), ("zh-hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)"), ("ko", "Korean")
-    ])
-    func languageNames(code: String, name: String) {
-        #expect(TranslationLanguage.name(for: code) == name)
     }
 }
 
@@ -4006,6 +4254,10 @@ struct PinsAndFavoritesTests {
         #expect(try await repo.setPinned(true, of: rooms[3]) == .limitReached)
         #expect(!rooms[3].isPinned)
         #expect(rooms.filter(\.isPinned).count == PinLimits.chats)
+
+        let theirs = ChatRoom(name: "Theirs", ownerUserId: "other")
+        context.insert(theirs)
+        #expect(try await repo.setPinned(true, of: theirs) == .applied, "each account has its own three")
     }
 
     @Test("Unpinning frees a place, and pinning a pinned chat keeps its place")
@@ -4139,6 +4391,150 @@ struct NewestMessageFollowerTests {
         #expect(!follower.shouldShow(last, after: last))
         #expect(!follower.shouldShow(message(50, mine: true), after: last))
         #expect(!follower.shouldShow(nil, after: last))
+    }
+}
+
+// MARK: - Scheduled messages
+
+@Suite("Sending scheduled messages")
+@MainActor
+struct ScheduledMessageSenderTests {
+    private let context: ModelContext
+    private let room = ChatRoom(name: "Mina", ownerUserId: "me")
+    private let openChats = OpenChats()
+    private let responder = RecordingAutoResponder()
+    private let now = Date()
+
+    init() throws {
+        let container = try ModelContainer(
+            for: Message.self, ChatRoom.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        context = ModelContext(container)
+        context.insert(room)
+        try context.save()
+    }
+
+    private var sender: ScheduledMessageSender {
+        ScheduledMessageSender(
+            messageRepository: LocalMessageRepository(modelContext: context),
+            chatRoomRepository: LocalChatRoomRepository(modelContext: context),
+            autoResponder: responder,
+            openChats: openChats
+        )
+    }
+
+    @discardableResult
+    private func schedule(_ text: String, in room: ChatRoom, dueIn seconds: Double) throws -> Message {
+        let message = Message(text: text, isFromCurrentUser: true, chatRoomId: room.id.uuidString)
+        message.scheduledFor = now.addingTimeInterval(seconds)
+        message.isPendingScheduled = true
+        context.insert(message)
+        try context.save()
+        return message
+    }
+
+    @Test("A due message goes out in a chat that isn't open: timer, time, preview and an answer")
+    func sendsWithTheChatClosed() async throws {
+        room.disappearingDuration = 60
+        let due = try schedule("good morning", in: room, dueIn: -1)
+        let later = try schedule("good night", in: room, dueIn: 3600)
+
+        await sender.sendDueMessages(ownedBy: "me", now: now)
+
+        #expect(!due.isPendingScheduled && due.scheduledFor == nil)
+        #expect(due.timestamp == now)
+        #expect(due.isDisappearing && due.disappearAfterSeconds == 60)
+        #expect(room.lastMessage == "good morning")
+        #expect(room.timestamp == now)
+        #expect(later.isPendingScheduled)
+        #expect(await eventually { responder.lastMessageWhenAsked.count == 1 })
+    }
+
+    @Test("An open chat is handed what went out, in the order it was scheduled for, and answers itself")
+    func handsOverToAnOpenChat() async throws {
+        let screen = FakeOpenChat(roomID: room.id)
+        openChats.register(screen)
+        try schedule("second", in: room, dueIn: -10)
+        try schedule("first", in: room, dueIn: -20)
+
+        await sender.sendDueMessages(ownedBy: "me", now: now)
+
+        #expect(screen.sent.map(\.text) == ["first", "second"])
+        #expect(room.lastMessage == "second")
+        #expect(responder.lastMessageWhenAsked.isEmpty)
+    }
+
+    @Test("Another account's scheduled message waits until they sign in")
+    func leavesOtherAccountsAlone() async throws {
+        let theirs = ChatRoom(name: "Theirs", ownerUserId: "other")
+        context.insert(theirs)
+        let message = try schedule("hi", in: theirs, dueIn: -1)
+
+        await sender.sendDueMessages(ownedBy: "me", now: now)
+
+        #expect(message.isPendingScheduled)
+    }
+}
+
+// MARK: - Blocking
+
+@Suite("Blocking from a chat")
+@MainActor
+struct BlockListTests {
+    private let repository: LocalFriendshipRepository
+    private var blockList: BlockList { BlockList(friendships: repository) }
+
+    init() throws {
+        let container = try ModelContainer(
+            for: Message.self, ChatRoom.self, User.self, Friendship.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        repository = LocalFriendshipRepository(modelContext: ModelContext(container))
+    }
+
+    @Test("Someone who is only a name can be blocked and unblocked without becoming a friend")
+    func strangerByName() throws {
+        let room = ChatRoom(name: "Mina", ownerUserId: "me")
+        #expect(!blockList.isBlocked("Mina", in: room))
+
+        try blockList.block("Mina", in: room)
+        #expect(blockList.isBlocked("Mina", in: room))
+        #expect(try repository.friendships(ownedBy: "me").map(\.status) == [.blocked])
+
+        try blockList.unblock("Mina", in: room)
+        #expect(!blockList.isBlocked("Mina", in: room))
+        #expect(try repository.statusesByName(ownedBy: "me") == ["Mina": .stranger])
+
+        try blockList.block("Mina", in: room)
+        #expect(try repository.friendships(ownedBy: "me").count == 1, "blocking again uses the same record")
+    }
+
+    @Test("A friend is found by account when the chat knows it, and is a friend again after unblocking")
+    func friendByAccount() throws {
+        let friend = Friendship(userId: "me", friendId: "mina-id", friendName: "Mina Kim", friendEmail: "", status: .accepted)
+        try repository.addFriendships([friend])
+        let room = ChatRoom(name: "Mina", ownerUserId: "me")
+        room.otherUserId = "mina-id"
+
+        try blockList.block("Mina", in: room)
+        #expect(friend.status == .blocked && blockList.isBlocked("Mina", in: room))
+        try blockList.unblock("Mina", in: room)
+        #expect(friend.status == .accepted)
+    }
+
+    @Test("In a group only the member is blocked, and only for the account that blocked them")
+    func groupMember() throws {
+        let group = ChatRoom(name: "Family", ownerUserId: "me")
+        group.memberNames = ["Jisoo", "Minho"]
+        let theirs = ChatRoom(name: "Family", ownerUserId: "other")
+        theirs.memberNames = ["Jisoo"]
+
+        try blockList.block("Jisoo", in: group)
+
+        #expect(blockList.isBlocked("Jisoo", in: group))
+        #expect(!blockList.isBlocked("Minho", in: group))
+        #expect(!blockList.isBlocked("Jisoo", in: theirs))
     }
 }
 

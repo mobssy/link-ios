@@ -198,12 +198,13 @@ extension ChatView {
             Button(languageManager.string(LocalizedStringResource("Report", comment: "Reports the person a chat is with")), systemImage: "exclamationmark.bubble") {
                 showingReportAlert = true
             }
-            if isBlocked {
+            if isBlocked(message.sender) {
                 Button(languageManager.string(LocalizedStringResource("Unblock", comment: "Command that unblocks the other person")), systemImage: "hand.raised.slash") {
-                    unblockUser()
+                    unblock(message.sender)
                 }
             } else {
                 Button(languageManager.string(LocalizedStringResource("Block", comment: "Blocks the person a chat is with")), systemImage: "hand.raised") {
+                    personToBlock = message.sender
                     showingBlockAlert = true
                 }
             }
@@ -244,7 +245,7 @@ extension ChatView {
 
     /// Each sender's language badge, read once for the whole chat from their own messages.
     func languageBadges(in messages: [Message]) -> [String: String] {
-        let conversation = messages.suffix(100).map(SummaryMessage.init)
+        let conversation = SummaryMessage.conversation(messages.suffix(100))
         let reader = appLanguageCode()
         var badges: [String: String] = [:]
         for sender in Set(conversation.filter { !$0.isFromCurrentUser }.map(\.sender)) {

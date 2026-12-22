@@ -21,6 +21,9 @@ private let authLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Talk
 @Observable
 class AuthManager {
     private(set) var currentUser: User?
+    /// The signed-in account's id, by which its chats and friends are found. Kept apart from
+    /// `currentUser` so it can still be read while a deleted account's record is on its way out.
+    private(set) var currentUserID: String?
     private(set) var isLoading = false
     var errorMessage: String?
 
@@ -59,10 +62,25 @@ class AuthManager {
         )
         descriptor.fetchLimit = 1
         do {
-            currentUser = try modelContext.fetch(descriptor).first
+            guard let user = try modelContext.fetch(descriptor).first else { return }
+            try adoptUnownedChatRooms(for: user)
+            if modelContext.hasChanges { try modelContext.save() }
+            publish(user)
         } catch {
             authLogger.error("Failed to restore session: \(error.localizedDescription, privacy: .public)")
-            currentUser = nil
+        }
+    }
+
+    private func publish(_ user: User?) {
+        currentUserID = user?.id.uuidString
+        currentUser = user
+    }
+
+    /// Chats saved before they had owners were shown to every account on the device. The first
+    /// account to use the app from then on takes them, so nobody's chats disappear. Does not save.
+    private func adoptUnownedChatRooms(for user: User) throws {
+        for room in try modelContext.fetch(FetchDescriptor<ChatRoom>(predicate: #Predicate { $0.ownerUserId == nil })) {
+            room.ownerUserId = user.id.uuidString
         }
     }
 
@@ -197,7 +215,7 @@ class AuthManager {
         } catch {
             authLogger.error("Failed to persist sign-out: \(error.localizedDescription, privacy: .public)")
         }
-        currentUser = nil
+        publish(nil)
     }
 
     /// Marks `user` as the one signed-in account and publishes it.
@@ -205,8 +223,9 @@ class AuthManager {
         try clearCurrentUserFlags()
         user.isCurrentUser = true
         user.lastActiveAt = Date()
+        try adoptUnownedChatRooms(for: user)
         try modelContext.save()
-        currentUser = user
+        publish(user)
     }
 
     private func clearCurrentUserFlags() throws {
@@ -378,6 +397,6 @@ class AuthManager {
         center.removeAllDeliveredNotifications()
         try? await center.setBadgeCount(0)
 
-        currentUser = nil
+        publish(nil)
     }
 }

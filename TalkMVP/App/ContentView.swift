@@ -47,8 +47,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private func mainContent() -> some View {
-        if authManager.isAuthenticated {
-            AuthenticatedTabsView()
+        if let userID = authManager.currentUserID {
+            AuthenticatedTabsView(userID: userID)
+                .id(userID)
         } else {
             UnauthenticatedView(
                 showTestModeAlert: $showTestModeAlert,
@@ -67,13 +68,20 @@ struct ContentView: View {
 }
 
 struct AuthenticatedTabsView: View {
-    @Environment(AuthManager.self) private var authManager
+    /// The signed-in account: the tabs show its chats only.
+    let userID: String
+    @Environment(\.modelContext) private var modelContext
     @Environment(LanguageManager.self) private var languageManager
     @Environment(AppRouter.self) private var router
     @Query var chatRooms: [ChatRoom]
     @State private var notificationManager = NotificationManager()
     @Environment(\.scenePhase) private var scenePhase
     private var totalUnread: Int { chatRooms.map { $0.unreadCount }.reduce(0, +) }
+
+    init(userID: String) {
+        self.userID = userID
+        _chatRooms = Query(filter: #Predicate { $0.ownerUserId == userID })
+    }
 
     var body: some View {
         TabView(selection: Bindable(router).selectedTab) {
@@ -83,7 +91,7 @@ struct AuthenticatedTabsView: View {
                 }
                 .tag(AppTab.friends)
 
-            ChatTab()
+            ChatListView(userID: userID)
                 .tabItem {
                     Label(languageManager.string(LocalizedStringResource("Chats", comment: "Tab bar item")), systemImage: "message.fill")
                 }
@@ -107,16 +115,21 @@ struct AuthenticatedTabsView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { notificationManager.updateBadgeCount(totalUnread) }
         }
+        // Scheduled messages go out from any screen, not only from the chat they are in. Nothing
+        // runs while the app is closed: what came due meanwhile goes out when it opens.
+        .task {
+            let sender = ScheduledMessageSender.standard(modelContext: modelContext)
+            while !Task.isCancelled {
+                await sender.sendDueMessages(ownedBy: userID)
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
     }
 }
 
 private struct FriendsTab: View {
     @Environment(AuthManager.self) private var authManager
     var body: some View { FriendsView(authManager: authManager) }
-}
-
-private struct ChatTab: View {
-    var body: some View { ChatListView() }
 }
 
 private struct SettingsTab: View {

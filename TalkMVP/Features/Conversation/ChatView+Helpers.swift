@@ -181,7 +181,7 @@ extension ChatView {
     }
 
     func generateMeetingNotes() {
-        let snapshot = (viewModel?.messages ?? []).map(SummaryMessage.init)
+        let snapshot = SummaryMessage.conversation(viewModel?.messages ?? [])
         let language = appLanguageCode()
         let me = languageManager.string(LocalizedStringResource("Me", comment: "Names the reader as the writer of their own messages"))
         aiResults.meetingNotes = nil
@@ -197,7 +197,7 @@ extension ChatView {
         guard let viewModel, !viewModel.messages.isEmpty else { return }
         let language = appLanguageCode()
         aiResults.isSummaryLoading = true
-        aiResults.summaryText = ""
+        aiResults.summary = nil
         aiResults.summaryProgress = nil
         showingSummarySheet = true
         Task {
@@ -209,7 +209,7 @@ extension ChatView {
             await showingProgress.value
             aiResults.summaryProgress = nil
             await MainActor.run {
-                aiResults.summaryText = result
+                aiResults.summary = result
                 aiResults.isSummaryLoading = false
             }
         }

@@ -117,6 +117,8 @@ struct FriendProfileView: View {
                         Text(languageManager.string(LocalizedStringResource("Pending", comment: "A friend request waiting for the other person to accept")))
                             .foregroundStyle(Color.secondary)
                             .padding(.top, 8)
+                    case .stranger:
+                        EmptyView()
                     }
                 }
                 .padding(.horizontal)
@@ -270,7 +272,9 @@ struct FriendProfileView: View {
     }
 
     private func unblockFriend() {
-        setStatus(.accepted)
+        withAnimation {
+            try? LocalFriendshipRepository(modelContext: modelContext).unblock(friendship)
+        }
     }
 
     private func unhideFriend() {
@@ -298,6 +302,7 @@ struct FriendProfileView: View {
         Task {
             do {
                 let room = try await repository.directChatRoom(
+                    ownedBy: currentUserId,
                     withUserId: friendship.otherUserId(currentUserId: currentUserId),
                     name: friendship.friendName,
                     email: friendship.friendEmail
@@ -354,6 +359,8 @@ extension FriendshipStatus {
             LocalizedStringResource("Hidden", comment: "Status of a friend you hid")
         case .blocked:
             LocalizedStringResource("Blocked", comment: "Status of a friend you blocked")
+        case .stranger:
+            LocalizedStringResource("Not a friend", comment: "Status of someone you unblocked who was never your friend")
         }
     }
 }
@@ -388,7 +395,7 @@ struct StatusBadge: View {
             return .orange
         case .blocked:
             return .red
-        case .hidden:
+        case .hidden, .stranger:
             return .secondary
         }
     }

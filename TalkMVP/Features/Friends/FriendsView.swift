@@ -85,14 +85,14 @@ struct FriendsView: View {
         guard let currentUserId = authManager.currentUser?.id.uuidString else { return [] }
 
         return friendships.filter { friendship in
-            friendship.ownerUserId == currentUserId && friendship.status == .pending
+            friendship.ownerUserId == currentUserId && friendship.isSentRequest
         }
     }
 
     var receivedRequests: [Friendship] {
         guard let currentUserId = authManager.currentUser?.id.uuidString else { return [] }
         return friendships.filter { friendship in
-            friendship.friendId == currentUserId && friendship.status == .pending
+            friendship.ownerUserId == currentUserId && friendship.isReceivedRequest
         }
     }
 
@@ -309,10 +309,7 @@ struct FriendsView: View {
                 AddFriendView(
                     authManager: authManager,
                     notificationManager: notificationManager,
-                    onFriendAdded: {
-                        loadFriendships()
-                        markLatestPendingAsNew()
-                    }
+                    onFriendAdded: loadFriendships
                 )
             case .blockedList:
                 BlockedFriendsView(blockedFriends: blockedFriends)
@@ -344,12 +341,6 @@ struct FriendsView: View {
     private func markFriendAsSeen(_ friendship: Friendship) {
         guard newFriendIDs.contains(friendship.id.uuidString) else { return }
         removeNewFriendID(friendship.id.uuidString)
-        NotificationCenter.default.post(name: .friendsBadgeUpdated, object: nil, userInfo: ["count": newFriendsCount])
-    }
-
-    private func markLatestPendingAsNew() {
-        guard let newest = allAccepted.first(where: { !newFriendIDs.contains($0.id.uuidString) }) else { return }
-        insertNewFriendID(newest.id.uuidString)
         NotificationCenter.default.post(name: .friendsBadgeUpdated, object: nil, userInfo: ["count": newFriendsCount])
     }
 
@@ -413,7 +404,7 @@ struct FriendsView: View {
             friendships = []
             return
         }
-        friendships = (try? friendshipRepository.friendships(involving: currentUserId)) ?? []
+        friendships = (try? friendshipRepository.friendships(ownedBy: currentUserId)) ?? []
         friendsLogger.info("Loaded \(self.friendships.count) friendships (accepted: \(self.allAccepted.count), pending: \(self.pendingRequests.count), received: \(self.receivedRequests.count))")
         NotificationCenter.default.post(name: .friendsBadgeUpdated, object: nil, userInfo: ["count": newFriendsCount])
     }

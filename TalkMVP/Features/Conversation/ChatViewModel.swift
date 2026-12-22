@@ -16,7 +16,7 @@ private let vmLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TalkMV
 
 @MainActor
 @Observable
-class ChatViewModel {
+class ChatViewModel: OpenChat {
     var messages: [Message] = []
     /// The last message, for the conversation to notice a new one by.
     var newestMessage: NewestMessage? {
@@ -54,6 +54,9 @@ class ChatViewModel {
     private let replySuggestionsEnabled: () -> Bool
     @ObservationIgnored private var suggestionTask: Task<Void, Never>?
     private var chatRoom: ChatRoom
+    let roomID: UUID
+    /// Whether the user is looking at this chat; set by its screen.
+    private(set) var isOnScreen = false
     private var chatService: ChatServiceProtocol?
 
     init(
@@ -61,7 +64,8 @@ class ChatViewModel {
         chatRoomRepository: ChatRoomRepositoryProtocol,
         chatRoom: ChatRoom,
         chatService: ChatServiceProtocol? = nil,
-        autoResponder: AutoResponding? = nil,
+        autoResponder: AutoResponding,
+        openChats: OpenChats? = nil,
         replySuggester: ReplySuggesting = OnDeviceReplySuggester(),
         replySuggestionsEnabled: @escaping () -> Bool = { AIFeatureSettings.replySuggestions.isOn },
         voiceTranscriber: VoiceTranscribing = OnDeviceVoiceTranscriber(),
@@ -71,9 +75,7 @@ class ChatViewModel {
     ) {
         self.messageRepository = messageRepository
         self.chatRoomRepository = chatRoomRepository
-        self.autoResponder = autoResponder ?? AutoResponseService(
-            messageRepository: messageRepository, chatRoomRepository: chatRoomRepository, memberLanguage: TestData.language(of:)
-        )
+        self.autoResponder = autoResponder
         self.replySuggester = replySuggester
         self.replySuggestionsEnabled = replySuggestionsEnabled
         self.voiceTranscriber = voiceTranscriber
@@ -81,7 +83,9 @@ class ChatViewModel {
         self.searchExpander = searchExpander
         self.searchByMeaningEnabled = searchByMeaningEnabled
         self.chatRoom = chatRoom
+        self.roomID = chatRoom.id
         self.chatService = chatService
+        (openChats ?? .shared).register(self)
 
         Task {
             await loadMessages()
@@ -89,6 +93,17 @@ class ChatViewModel {
         Task {
             await markAsRead()
         }
+    }
+
+    /// The chat came in front of the user, on opening or back from another tab: whatever arrived
+    /// meanwhile has now been seen.
+    func appeared() {
+        isOnScreen = true
+        Task { await markAsRead() }
+    }
+
+    func disappeared() {
+        isOnScreen = false
     }
 
     // Convenience initializer for existing code (backward compatibility)
@@ -103,6 +118,7 @@ class ChatViewModel {
             chatRoomRepository: LocalChatRoomRepository(modelContext: modelContext),
             chatRoom: chatRoom,
             chatService: chatService,
+            autoResponder: AutoResponseService.standard(modelContext: modelContext),
             replySuggester: replySuggester
         )
     }
@@ -166,8 +182,20 @@ class ChatViewModel {
 
         return deliver(
             message,
-            preview: message.text,
             failureMessage: AppLocalization.string("Failed to send message.")
+        )
+    }
+
+    /// Sends what was typed under a photo, video or file as a message of its own, right after it.
+    /// Sending the attachment already has the other side answer, once they can see both.
+    @discardableResult
+    func sendCaption(_ text: String) -> Task<Void, Never>? {
+        let caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !caption.isEmpty else { return nil }
+        return deliver(
+            Message(text: caption, isFromCurrentUser: true, chatRoomId: chatRoom.id.uuidString),
+            failureMessage: AppLocalization.string("Failed to send message."),
+            requestsReply: false
         )
     }
 
@@ -179,7 +207,6 @@ class ChatViewModel {
         let language = AppLocalization.languageCode()
         return deliver(
             Message(imageData: imageData, isFromCurrentUser: true, chatRoomId: chatRoom.id.uuidString),
-            preview: AppLocalization.string("Photo sent"),
             failureMessage: AppLocalization.string("Failed to send image."),
             thenWorkOut: { message in
                 message.imageDescription = await describer.describe(imageData, languageCode: language)
@@ -192,11 +219,10 @@ class ChatViewModel {
     @discardableResult
     func sendVoiceMessage(audioData: Data, duration: Double) -> Task<Void, Never> {
         // Spoken most likely in the language this chat is written in.
-        let language = ConversationLanguage.code(for: messages.map(SummaryMessage.init), fallbackCode: AppLocalization.languageCode())
+        let language = ConversationLanguage.code(for: SummaryMessage.conversation(messages), fallbackCode: AppLocalization.languageCode())
         let transcriber = voiceTranscriber
         return deliver(
             Message(audioData: audioData, duration: duration, isFromCurrentUser: true, chatRoomId: chatRoom.id.uuidString),
-            preview: AppLocalization.string("Voice message"),
             failureMessage: AppLocalization.string("Failed to send voice message."),
             thenWorkOut: { [weak self] message in
                 self?.transcribingMessageIDs.insert(message.id)
@@ -218,16 +244,14 @@ class ChatViewModel {
         message.fileURL = fileURL
         return deliver(
             message,
-            preview: AppLocalization.string("Sent a file"),
             failureMessage: AppLocalization.string("Failed to send file.")
         )
     }
 
     @discardableResult
     func sendVideo(_ videoData: Data, fileExtension: String = AttachmentPreviewer.fallbackVideoExtension) -> Task<Void, Never> {
-        let preview = AppLocalization.string("Sent a video")
         let message = Message(
-            text: preview,
+            text: AppLocalization.string("Sent a video"),
             isFromCurrentUser: true,
             chatRoomId: chatRoom.id.uuidString,
             messageType: .video
@@ -237,7 +261,6 @@ class ChatViewModel {
         message.fileExtension = fileExtension
         return deliver(
             message,
-            preview: preview,
             failureMessage: AppLocalization.string("Failed to send video.")
         )
     }
@@ -246,10 +269,6 @@ class ChatViewModel {
     func sendLocationMessage(latitude: Double, longitude: Double) -> Task<Void, Never> {
         deliver(
             Message(latitude: latitude, longitude: longitude, isFromCurrentUser: true, chatRoomId: chatRoom.id.uuidString),
-            preview: AppLocalization.string(LocalizedStringResource(
-                "preview.locationShared", defaultValue: "Location shared",
-                comment: "Chat list preview after the user shares their location"
-            )),
             failureMessage: AppLocalization.string("Failed to send location."),
             requestsReply: false
         )
@@ -261,11 +280,10 @@ class ChatViewModel {
     /// message is taken back out of the conversation and `errorMessage` is set.
     private func deliver(
         _ message: Message,
-        preview: String,
         failureMessage: String,
         requestsReply: Bool = true
     ) -> Task<Void, Never> {
-        applyRoomSettings(to: message)
+        message.applyOptions(of: chatRoom)
         // Once the user has answered, the suggestions for the previous message are moot.
         clearReplySuggestions()
 
@@ -273,7 +291,7 @@ class ChatViewModel {
             do {
                 try await messageRepository.saveMessage(message)
                 messages.append(message)
-                try await chatRoomRepository.updateChatRoom(chatRoom, lastMessage: preview, timestamp: Date())
+                try await chatRoomRepository.updateChatRoom(chatRoom, lastMessage: message.previewText, timestamp: Date())
                 chatService?.sendMessage(message, to: chatRoom)
             } catch {
                 vmLogger.error("Failed to send \(message.messageType.rawValue, privacy: .public) message: \(error.localizedDescription, privacy: .public)")
@@ -295,11 +313,10 @@ class ChatViewModel {
     /// side answer, so the reply can be about it.
     private func deliver(
         _ message: Message,
-        preview: String,
         failureMessage: String,
         thenWorkOut workOut: @escaping (Message) async -> Void
     ) -> Task<Void, Never> {
-        let delivery = deliver(message, preview: preview, failureMessage: failureMessage, requestsReply: false)
+        let delivery = deliver(message, failureMessage: failureMessage, requestsReply: false)
         return Task {
             await delivery.value
             guard messages.contains(where: { $0.id == message.id }) else { return } // not delivered
@@ -313,34 +330,25 @@ class ChatViewModel {
         }
     }
 
-    /// Applies the room's per-chat options to an outgoing message. Currently that's the
-    /// disappearing-message timer, which covers every message type sent while it is on.
-    private func applyRoomSettings(to message: Message) {
-        guard chatRoom.disappearingDuration > 0 else { return }
-        message.isDisappearing = true
-        message.disappearAfterSeconds = chatRoom.disappearingDuration
-    }
-
     private func sendAutoResponse() {
         // Capture the dependencies up front so the pending reply (a few seconds away)
-        // doesn't keep this view model alive after the chat screen has closed.
+        // doesn't keep this view model alive after the chat screen has closed. The reply itself
+        // comes back through `receive`, to whichever screen shows the chat by then.
         let responder = autoResponder
         let room = chatRoom
         Task { [weak self] in
             do {
-                try await responder.generateResponse(
-                    for: room,
-                    onTypingChange: { typing in self?.otherUserTyping = typing },
-                    onMessage: { message in self?.receiveAutoResponse(message) }
-                )
+                try await responder.generateResponse(for: room, onTypingChange: { typing in self?.otherUserTyping = typing })
             } catch {
                 vmLogger.error("Auto response failed: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 
-    private func receiveAutoResponse(_ message: Message) {
+    func receive(_ message: Message) {
         markSentMessagesAsRead()
+        // The first load can have picked it up already, in a chat opened just now.
+        guard !messages.contains(where: { $0.id == message.id }) else { return }
         messages.append(message)
         refreshReplySuggestions()
     }
@@ -351,11 +359,12 @@ class ChatViewModel {
     /// screen, so a summary can cover more than what has been scrolled through.
     func recentConversation(limit: Int) async -> [SummaryMessage] {
         do {
-            return try await messageRepository.fetchMessages(for: chatRoom.id.uuidString, limit: limit, before: nil)
-                .map(SummaryMessage.init)
+            return SummaryMessage.conversation(
+                try await messageRepository.fetchMessages(for: chatRoom.id.uuidString, limit: limit, before: nil)
+            )
         } catch {
             vmLogger.error("Failed to load messages for a summary: \(error.localizedDescription, privacy: .public)")
-            return messages.map(SummaryMessage.init)
+            return SummaryMessage.conversation(messages)
         }
     }
 
@@ -380,7 +389,7 @@ class ChatViewModel {
         try? await Task.sleep(for: pause)
         guard generation == searchGeneration, !Task.isCancelled else { return }
         isExpandingSearch = true
-        let terms = await searchExpander.relatedTerms(for: query, in: messages.suffix(100).map(SummaryMessage.init))
+        let terms = await searchExpander.relatedTerms(for: query, in: SummaryMessage.conversation(messages.suffix(100)))
         guard generation == searchGeneration else { return }
         relatedSearchTerms = terms
         isExpandingSearch = false
@@ -394,8 +403,8 @@ class ChatViewModel {
     @discardableResult
     func refreshReplySuggestions() -> Task<Void, Never>? {
         clearReplySuggestions()
-        guard replySuggestionsEnabled(), let last = messages.last, !last.isFromCurrentUser else { return nil }
-        let conversation = messages.suffix(10).map(SummaryMessage.init)
+        guard replySuggestionsEnabled(), case let conversation = SummaryMessage.conversation(messages.suffix(10)),
+              let last = conversation.last, !last.isFromCurrentUser else { return nil }
         let suggester = replySuggester
         let task = Task { [weak self] in
             let suggestions = await suggester.suggestions(for: conversation)
@@ -413,7 +422,7 @@ class ChatViewModel {
     }
 
     func markSentMessagesAsRead() {
-        let unread = messages.filter { $0.isFromCurrentUser && !$0.isRead }
+        let unread = messages.filter { $0.isFromCurrentUser && !$0.isRead && !$0.isPendingScheduled }
         guard !unread.isEmpty else { return }
         unread.forEach { $0.isRead = true }
         Task {
@@ -440,17 +449,18 @@ class ChatViewModel {
 
     // MARK: - 메시지 편집/삭제 메서드들
 
-    func editMessage(_ message: Message, newText: String) {
-        guard message.isFromCurrentUser else { return }
+    @discardableResult
+    func editMessage(_ message: Message, newText: String) -> Task<Void, Never>? {
+        guard message.isFromCurrentUser else { return nil }
 
         message.text = newText
         message.isEdited = true
         message.editedAt = Date()
 
-        Task {
+        return Task {
             do {
                 try await messageRepository.updateMessage(message)
-
+                try await chatRoomRepository.refreshPreview(of: chatRoom)
                 chatService?.editMessage(message, in: chatRoom)
             } catch {
                 vmLogger.error("Failed to edit message: \(error.localizedDescription, privacy: .public)")
@@ -485,7 +495,7 @@ class ChatViewModel {
     // MARK: - Scheduled send
 
     /// Saves `text` to go out at `date`. Until then it sits in the conversation marked as
-    /// scheduled; `sendDueScheduledMessages` sends it.
+    /// scheduled; `ScheduledMessageSender` sends it.
     @discardableResult
     func scheduleMessage(_ text: String, sendAt date: Date) -> Task<Void, Never>? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -507,41 +517,14 @@ class ChatViewModel {
         }
     }
 
-    /// Sends every scheduled message whose time has come, the way a message typed now is
-    /// sent: the room's disappearing timer applies, the chat list preview moves to it, the
-    /// chat service hears about it and the other side replies.
-    @discardableResult
-    func sendDueScheduledMessages(now: Date = Date()) -> Task<Void, Never>? {
-        let due = messages.filter { message in
-            guard message.isPendingScheduled, let sendAt = message.scheduledFor else { return false }
-            return sendAt <= now
-        }
-        guard let latest = due.last else { return nil }
-
-        for message in due {
-            message.isPendingScheduled = false
-            message.scheduledFor = nil
-            message.timestamp = now
-            applyRoomSettings(to: message)
-        }
+    /// Moves scheduled messages that have just gone out to their place in the conversation, and
+    /// has the other side answer them.
+    func showSent(_ scheduled: [Message]) {
+        let shown = Set(messages.map(\.id))
+        messages += scheduled.filter { !shown.contains($0.id) }
         messages.sort { $0.timestamp < $1.timestamp }
-
-        let task = Task {
-            do {
-                for message in due {
-                    try await messageRepository.updateMessage(message)
-                }
-                try await chatRoomRepository.updateChatRoom(chatRoom, lastMessage: latest.text, timestamp: now)
-                for message in due {
-                    chatService?.sendMessage(message, to: chatRoom)
-                }
-            } catch {
-                vmLogger.error("Failed to send scheduled messages: \(error.localizedDescription, privacy: .public)")
-                errorMessage = AppLocalization.string("Failed to send a scheduled message.")
-            }
-        }
+        clearReplySuggestions()
         sendAutoResponse()
-        return task
     }
 
     /// Drops disappearing messages whose time is up, from the conversation and the store.
@@ -553,33 +536,45 @@ class ChatViewModel {
         return Task {
             do {
                 try await messageRepository.deleteMessages(expired)
+                try await chatRoomRepository.refreshPreview(of: chatRoom)
             } catch {
                 vmLogger.error("Failed to delete expired messages: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 
+    /// Moves the chat list preview off a message that is gone. The deletion itself went through by
+    /// then, so a failure here is only logged: undoing it would bring back a deleted message.
+    private func refreshPreview() async {
+        do {
+            try await chatRoomRepository.refreshPreview(of: chatRoom)
+        } catch {
+            vmLogger.error("Failed to refresh the chat list preview: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     /// 메시지 삭제
     /// - Parameter message: 삭제할 메시지
     /// - Parameter forEveryone: true면 완전 삭제, false면 본인만 숨김 처리
-    func deleteMessage(_ message: Message, forEveryone: Bool = false) {
+    @discardableResult
+    func deleteMessage(_ message: Message, forEveryone: Bool = false) -> Task<Void, Never> {
         // 본인 메시지는 완전 삭제 가능
         if message.isFromCurrentUser {
             if forEveryone {
                 // 완전 삭제 (모든 사용자에게서 삭제)
-                deleteMessageCompletely(message)
+                return deleteMessageCompletely(message)
             } else {
                 // 본인만 숨김 처리
-                hideMessageForCurrentUser(message)
+                return hideMessageForCurrentUser(message)
             }
         } else {
             // 상대방 메시지는 본인만 숨김 처리
-            hideMessageForCurrentUser(message)
+            return hideMessageForCurrentUser(message)
         }
     }
     
     /// 메시지를 완전히 삭제 (발신자만 가능)
-    private func deleteMessageCompletely(_ message: Message) {
+    private func deleteMessageCompletely(_ message: Message) -> Task<Void, Never> {
         let deletedId = message.id
         if let index = messages.firstIndex(where: { $0.id == deletedId }) {
             messages.remove(at: index)
@@ -589,13 +584,14 @@ class ChatViewModel {
         let orphans = messages.filter { $0.replyToMessageId == deletedId }
         orphans.forEach { $0.replyToMessageId = nil }
 
-        Task {
+        return Task {
             do {
                 // Persist cleared reply references before deleting the parent
                 for orphan in orphans {
                     try await messageRepository.updateMessage(orphan)
                 }
                 try await messageRepository.deleteMessage(message)
+                await refreshPreview()
                 chatService?.deleteMessage(message, in: chatRoom)
             } catch {
                 vmLogger.error("Failed to delete message: \(error.localizedDescription, privacy: .public)")
@@ -607,16 +603,17 @@ class ChatViewModel {
     }
     
     /// 메시지를 본인만 숨김 처리 (로컬에서만 삭제)
-    private func hideMessageForCurrentUser(_ message: Message) {
+    private func hideMessageForCurrentUser(_ message: Message) -> Task<Void, Never> {
         if let index = messages.firstIndex(where: { $0.id == message.id }) {
             messages.remove(at: index)
         }
 
-        Task {
+        return Task {
             do {
                 // 로컬에서만 삭제 (실제로는 숨김 플래그를 설정하는 것이 더 나을 수 있음)
                 try await messageRepository.deleteMessage(message)
-                
+                await refreshPreview()
+
                 // 서버에는 숨김 처리 요청 전송 (실제 구현 시)
                 // chatService?.hideMessage(message, for: currentUserId, in: chatRoom)
             } catch {
