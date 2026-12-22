@@ -111,13 +111,28 @@ struct ChatIntentActions {
         return user.displayName
     }
 
-    /// The messages with these ids, each with its chat; one whose chat is gone is left out.
+    /// The messages with these ids, each with its chat; one whose chat is gone, or that has
+    /// disappeared, is left out.
     func messages(ids: [UUID]) throws -> [(message: Message, room: ChatRoom)] {
         let messages = try context.fetch(FetchDescriptor<Message>(predicate: #Predicate { ids.contains($0.id) }))
         return messages.compactMap { message in
-            guard let roomID = UUID(uuidString: message.chatRoomId), let room = try? room(id: roomID) else { return nil }
+            guard !message.hasExpired(), let roomID = UUID(uuidString: message.chatRoomId), let room = try? room(id: roomID) else { return nil }
             return (message, room)
         }
+    }
+
+    /// The chat's last message as Siri may have it: nothing when it is a disappearing one, which
+    /// the chat list's copy outlives, even after the chat's timer has been turned off.
+    static func previewText(of room: ChatRoom) -> String {
+        guard room.disappearingDuration == 0 else { return "" }
+        let roomID = room.id.uuidString
+        var newest = FetchDescriptor<Message>(
+            predicate: #Predicate { $0.chatRoomId == roomID && !$0.isPendingScheduled },
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        )
+        newest.fetchLimit = 1
+        let message = try? room.modelContext?.fetch(newest).first
+        return message?.isDisappearing == true ? "" : room.lastMessage
     }
 
     private static func nameKey(_ name: String) -> String {

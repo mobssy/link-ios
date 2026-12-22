@@ -1064,12 +1064,10 @@ struct AuthManagerTests {
         #expect(old.ownerUserId == manager.currentUserID)
     }
 
-    @Test("Deleting the account wipes local data and attachment files and ends the session")
-    func deleteAccountWipesLocalData() async throws {
-        let context = try makeContext()
-        let manager = makeManager(context)
-        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
-        let room = ChatRoom(name: "Room")
+    /// A chat of `user`'s with a text message and a file.
+    /// - Returns: The chat and where its file is stored.
+    private func addChat(of user: User, to context: ModelContext) throws -> (room: ChatRoom, filePath: String) {
+        let room = ChatRoom(name: "Room", ownerUserId: user.id.uuidString)
         context.insert(room)
         context.insert(Message(text: "hi", isFromCurrentUser: true, chatRoomId: room.id.uuidString))
         let filePath = try attachmentFiles.save(Data("doc".utf8), fileExtension: "pdf")
@@ -1077,15 +1075,61 @@ struct AuthManagerTests {
         fileMessage.fileURL = filePath
         context.insert(fileMessage)
         try context.save()
+        return (room, filePath)
+    }
+
+    @Test("Deleting the only account leaves nothing of it and ends the session")
+    func deleteAccountLeavesNothing() async throws {
+        let context = try makeContext()
+        let manager = makeManager(context)
+        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
+        let jordan = try #require(manager.currentUser)
+        let jordanID = jordan.id
+        let (room, filePath) = try addChat(of: jordan, to: context)
+        let roomID = room.id
+        ClosedFriendBanners.close(roomID)
 
         await manager.deleteAccount()
 
         #expect(!FileManager.default.fileExists(atPath: filePath))
         #expect(manager.isAuthenticated == false)
+        #expect(!passwords.verifyPassword("secret1", for: jordanID))
+        #expect(!ClosedFriendBanners.contains(roomID))
         #expect(try context.fetchCount(FetchDescriptor<User>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<Friendship>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<ChatRoom>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<Message>()) == 0)
+    }
+
+    @Test("Deleting an account leaves the other accounts on the device as they were")
+    func deleteAccountKeepsOtherAccounts() async throws {
+        let context = try makeContext()
+        let manager = makeManager(context)
+        await manager.signUp(username: "jordan", displayName: "Jordan", email: "jordan@example.com", password: "secret1")
+        let jordan = try #require(manager.currentUser)
+        let jordanID = jordan.id.uuidString
+        let (kept, keptFile) = try addChat(of: jordan, to: context)
+        let keptID = kept.id.uuidString
+        let jordansFriends = try context.fetchCount(FetchDescriptor<Friendship>(predicate: #Predicate { $0.ownerUserId == jordanID }))
+        #expect(jordansFriends > 0)
+        manager.signOut()
+
+        await manager.signUp(username: "sam", displayName: "Sam", email: "sam@example.com", password: "other22")
+        let (_, deletedFile) = try addChat(of: try #require(manager.currentUser), to: context)
+        await manager.deleteAccount()
+
+        #expect(manager.isAuthenticated == false)
+        #expect(!FileManager.default.fileExists(atPath: deletedFile))
+        #expect(FileManager.default.fileExists(atPath: keptFile))
+        #expect(try context.fetch(FetchDescriptor<User>()).map(\.username) == ["jordan"])
+        #expect(try context.fetch(FetchDescriptor<ChatRoom>()).map(\.id.uuidString) == [keptID])
+        let messages = try context.fetch(FetchDescriptor<Message>())
+        #expect(messages.count == 2 && messages.allSatisfy { $0.chatRoomId == keptID })
+        let friendships = try context.fetch(FetchDescriptor<Friendship>())
+        #expect(friendships.count == jordansFriends && friendships.allSatisfy { $0.ownerUserId == jordanID })
+
+        await manager.signIn(username: "jordan", password: "secret1")
+        #expect(manager.currentUser?.username == "jordan", "the other password still works")
     }
 }
 
@@ -1611,6 +1655,53 @@ struct ChatIntentActionsTests {
         let summary = try await actions(summary: formatted).summary(of: room.id, language: "en")
 
         #expect(summary == "Dinner plans.\n\nDecisions\n• Saturday at 7")
+    }
+
+    /// A disappearing message sent `age` seconds ago, gone after 60.
+    private func addDisappearing(_ text: String, age: TimeInterval) throws -> Message {
+        let message = Message(text: text, isFromCurrentUser: false, sender: "Ana", chatRoomId: room.id.uuidString)
+        message.isDisappearing = true
+        message.disappearAfterSeconds = 60
+        message.timestamp = Date().addingTimeInterval(-age)
+        context.insert(message)
+        try context.save()
+        return message
+    }
+
+    @Test("Siri can't look up, sum up or answer from a disappearing message whose time is up")
+    func expiredMessagesAreOutOfReach() async throws {
+        try signIn()
+        let expired = try addDisappearing("The door code is 4821", age: 61)
+        let current = try addDisappearing("See you at 7", age: 5)
+        var summarized: [String] = [], previewed: [String] = []
+        let actions = ChatIntentActions(
+            context: context,
+            isAppLocked: { false },
+            summarize: { messages, _ in summarized = messages.map(\.text); return "" },
+            previewReply: { text, _, recent in
+                previewed = recent.map(\.text)
+                return ReplyPreview(text: text, senderLanguage: "en", lines: [])
+            }
+        )
+
+        #expect(try actions.messages(ids: [expired.id, current.id]).map(\.message.id) == [current.id])
+        _ = try await actions.summary(of: room.id, language: "en")
+        _ = try await actions.preview("Ok", for: room.id)
+        #expect(summarized == ["See you at 7"])
+        #expect(previewed == ["See you at 7"])
+    }
+
+    @Test("Siri gets no last message from a disappearing one, even with the chat's timer off by now")
+    func disappearingLastMessageStaysOut() throws {
+        _ = try addDisappearing("The door code is 4821", age: 61)
+        room.lastMessage = "The door code is 4821"
+        #expect(room.disappearingDuration == 0)
+        #expect(ChatConversationEntity(room).previewText.characters.isEmpty)
+
+        context.insert(Message(text: "Thanks!", isFromCurrentUser: true, chatRoomId: room.id.uuidString))
+        room.lastMessage = "Thanks!"
+        try context.save()
+        #expect(String(ChatConversationEntity(room).previewText.characters) == "Thanks!")
     }
 
     @Test("A summary is in the language Siri speaks", arguments: [
@@ -3422,11 +3513,11 @@ struct PasswordHasherTests {
         #expect(PasswordHasher.constantTimeEqual(lhs, rhs) == equal)
     }
 
-    @Test("The Keychain store keeps a hash per account and forgets them all on wipe")
+    @Test("The Keychain store keeps a hash per account and forgets only the one removed")
     func keychainStore() throws {
         let store = KeychainPasswordStore(service: "TalkMVPTests-\(UUID().uuidString)", hasher: hasher)
-        defer { store.removeAllPasswords() }
         let jordan = UUID(), sam = UUID()
+        defer { [jordan, sam].forEach(store.removePassword(for:)) }
         try store.setPassword("secret1", for: jordan)
         try store.setPassword("other22", for: sam)
         try store.setPassword("changed", for: jordan)
@@ -3436,18 +3527,22 @@ struct PasswordHasherTests {
         #expect(store.verifyPassword("other22", for: sam))
         #expect(!store.verifyPassword("other22", for: UUID()))
 
-        store.removeAllPasswords()
+        store.removePassword(for: sam)
         #expect(!store.verifyPassword("other22", for: sam))
+        #expect(store.verifyPassword("changed", for: jordan))
     }
 
-    @Test("The store forgets every password when the data is wiped")
-    func storeRemovesAll() throws {
+    @Test("The in-memory store forgets only the password removed")
+    func storeRemovesOne() throws {
         let store = InMemoryPasswordStore(hasher: hasher)
-        let id = UUID()
-        try store.setPassword("secret1", for: id)
-        #expect(store.verifyPassword("secret1", for: id))
-        store.removeAllPasswords()
-        #expect(!store.verifyPassword("secret1", for: id))
+        let removed = UUID(), kept = UUID()
+        try store.setPassword("secret1", for: removed)
+        try store.setPassword("other22", for: kept)
+
+        store.removePassword(for: removed)
+
+        #expect(!store.verifyPassword("secret1", for: removed))
+        #expect(store.verifyPassword("other22", for: kept))
     }
 }
 
@@ -3628,6 +3723,10 @@ struct FriendBannerTests {
         #expect(!ClosedFriendBanners.contains(other, in: defaults))
         #expect(defaults.stringArray(forKey: ClosedFriendBanners.key) == [room.uuidString])
         #expect(FriendBanner(isGroup: false, standing: .stranger, isBlocked: false, closed: true) == .none)
+
+        ClosedFriendBanners.close(other, in: defaults)
+        ClosedFriendBanners.forget([room], in: defaults)
+        #expect(defaults.stringArray(forKey: ClosedFriendBanners.key) == [other.uuidString], "a deleted chat's is forgotten")
     }
 
     @Test("A room with members, a group icon or an organization is a group, even before anyone joins")
@@ -4487,14 +4586,21 @@ struct NewestMessageFollowerTests {
         #expect(!follower.isFollowing)
     }
 
-    @Test("The distance to the end counts what the message field covers")
-    func distanceCountsTheBottomInset() {
-        let layout = ConversationLayout(contentHeight: 1000, containerHeight: 600, bottomInset: 80)
-        #expect(layout.distanceToEnd(atOffset: 480) == 0)
-        #expect(layout.distanceToEnd(atOffset: 400) == 80)
+    @Test("At its end a chat has nothing left to scroll, whatever covers its top and bottom", arguments: [
+        // Measured at the end of a chat: on an iPhone upright and sideways, and on an iPad.
+        (ConversationLayout(contentHeight: 745, containerHeight: 624, topInset: 116, bottomInset: 134), CGFloat(5)),
+        (ConversationLayout(contentHeight: 545, containerHeight: 250, topInset: 78, bottomInset: 74), CGFloat(217)),
+        (ConversationLayout(contentHeight: 572, containerHeight: 539.5, topInset: 64, bottomInset: 120.5), CGFloat(-31.5))
+    ])
+    func nothingLeftAtTheEnd(layout: ConversationLayout, offset: CGFloat) {
+        #expect(layout.distanceToEnd(atOffset: offset) == 0)
+        #expect(layout.distanceToEnd(atOffset: offset - 80) == 80)
+    }
 
-        let short = ConversationLayout(contentHeight: 200, containerHeight: 600, bottomInset: 80)
-        #expect(short.distanceToEnd(atOffset: 0) < 0, "a chat that fits is at its end")
+    @Test("A chat that fits the screen is at its end")
+    func shortChatIsAtItsEnd() {
+        let short = ConversationLayout(contentHeight: 548, containerHeight: 586, topInset: 64, bottomInset: 74)
+        #expect(short.distanceToEnd(atOffset: -64) < 0)
     }
 
     private func message(_ seconds: Double, mine: Bool = false) -> NewestMessage {

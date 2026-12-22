@@ -85,9 +85,7 @@ extension ChatConversationEntity {
         id = room.id
         recipients = ChatIntentActions.recipients(of: room).map { ChatPersonEntity(name: $0) }
         displayName = room.name
-        // A disappearing chat's last message outlives the message itself (the chat list keeps
-        // it), so it isn't handed to Siri at all.
-        previewText = AttributedString(room.disappearingDuration > 0 ? "" : room.lastMessage)
+        previewText = AttributedString(ChatIntentActions.previewText(of: room))
         conversationName = room.isGroup ? room.name : nil
         isRead = room.unreadCount == 0
         attributes = room.notificationsEnabled ? [] : [.muted]

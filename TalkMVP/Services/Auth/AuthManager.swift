@@ -367,36 +367,35 @@ class AuthManager {
         try? modelContext.save()
     }
 
-    /// Deletes the account. With no backend yet, that means wiping everything stored on
-    /// this device — conversations and their attachment files, friendships and local
-    /// accounts — then ending the session.
+    /// Deletes the signed-in account and ends the session. With no backend yet, that means
+    /// everything it stored on this device: its friendships, its chats with their messages and
+    /// attachment files, and its password. Other accounts on the device keep theirs.
     func deleteAccount() async {
+        guard let user = currentUser else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
+        let accountID = user.id
+        let roomIDs: Set<UUID>
+        let filePaths: [String]
         do {
-            for message in try modelContext.fetch(FetchDescriptor<Message>()) {
-                modelContext.delete(message)
-            }
-            for chatRoom in try modelContext.fetch(FetchDescriptor<ChatRoom>()) {
-                modelContext.delete(chatRoom)
-            }
-            for friendship in try modelContext.fetch(FetchDescriptor<Friendship>()) {
-                modelContext.delete(friendship)
-            }
-            for user in try modelContext.fetch(FetchDescriptor<User>()) {
-                modelContext.delete(user)
-            }
+            roomIDs = try AccountRecords.delete(of: [accountID.uuidString], in: modelContext)
+            let roomKeys = Set(roomIDs.map(\.uuidString))
+            let messages = try modelContext.fetch(FetchDescriptor<Message>(predicate: #Predicate { roomKeys.contains($0.chatRoomId) }))
+            filePaths = messages.compactMap(\.fileURL)
+            messages.forEach(modelContext.delete)
+            modelContext.delete(user)
             try modelContext.save()
         } catch {
             authLogger.error("Failed to delete account data: \(error.localizedDescription, privacy: .public)")
             errorMessage = error.localizedDescription
             return
         }
-        attachmentFiles.removeFiles(keeping: [])
-        passwordStore.removeAllPasswords()
-        UserDefaults.standard.removeObject(forKey: ClosedFriendBanners.key)
+        // Only once the deletion is saved, so a failed save never leaves a message without its file.
+        filePaths.forEach(attachmentFiles.removeFile(atStoredPath:))
+        passwordStore.removePassword(for: accountID)
+        ClosedFriendBanners.forget(roomIDs)
 
         // 알림 정리
         let center = UNUserNotificationCenter.current()

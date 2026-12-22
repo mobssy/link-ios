@@ -556,9 +556,27 @@ final class TalkMVPUITests: XCTestCase {
     }
 
     @MainActor
+    func testNewestMessageStaysInViewAfterScrollingToTheEnd() throws {
+        // Long enough to scroll first, however quickly the model answers.
+        app.launchArguments += ["-UITestingReplySuggestionDelay", "10"]
+        openTranslatedGroupChat(.landscapeLeft)
+        let last = message(containing: "café para todos")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        // A reader who scrolls and stops at the end is still reading the newest message.
+        app.scrollViews["messagesScrollView"].firstMatch.swipeUp()
+        XCTAssertFalse(app.descendants(matching: .any)["Suggested replies"].firstMatch.exists, "the user scrolls before the suggestions arrive")
+
+        let suggestions = try waitForReplySuggestions()
+        XCTAssertLessThanOrEqual(last.frame.maxY, suggestions.frame.minY + 1, "the newest message ends above the suggestions")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
     func testReadingOlderMessagesIsNotInterruptedBySuggestions() throws {
         // Long enough to scroll up first, however quickly the model answers.
-        app.launchArguments += ["-UITestingReplySuggestionDelay", "10"]
+        // Large text, so the chat is longer than an iPad's screen too: one that fits has no older
+        // messages to scroll up to.
+        app.launchArguments += ["-UITestingReplySuggestionDelay", "10", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
         openTranslatedGroupChat(.landscapeLeft)
         let first = message(containing: "来週の勉強会")
         let list = app.scrollViews["messagesScrollView"].firstMatch
@@ -566,12 +584,14 @@ final class TalkMVPUITests: XCTestCase {
         list.swipeDown(velocity: .fast)
         let suggestions = app.descendants(matching: .any)["Suggested replies"].firstMatch
         XCTAssertFalse(suggestions.exists, "the user scrolls up before the suggestions arrive")
+        let last = message(containing: "café para todos")
+        let field = app.textFields["messageField"].firstMatch
+        XCTAssertTrue(!last.exists || last.frame.maxY > field.frame.maxY, "the newest message is out of sight by then")
 
         let arrived = try waitForReplySuggestions()
         XCTAssertTrue(first.exists)
         XCTAssertGreaterThan(first.frame.maxY, 0, "the chat stays at the older messages")
         XCTAssertLessThan(first.frame.minY, arrived.frame.minY)
-        let last = message(containing: "café para todos")
         XCTAssertTrue(!last.exists || last.frame.maxY > arrived.frame.minY, "the chat did not jump to the end")
         XCUIDevice.shared.orientation = .portrait
     }

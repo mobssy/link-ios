@@ -40,6 +40,13 @@ nonisolated enum ClosedFriendBanners {
         guard !closed.contains(roomID.uuidString) else { return }
         defaults.set(closed + [roomID.uuidString], forKey: key)
     }
+
+    /// For chats that are gone.
+    static func forget(_ roomIDs: Set<UUID>, in defaults: UserDefaults = .standard) {
+        let gone = Set(roomIDs.map(\.uuidString))
+        let closed = defaults.stringArray(forKey: key) ?? []
+        defaults.set(closed.filter { !gone.contains($0) }, forKey: key)
+    }
 }
 
 struct FriendBannerView: View {
