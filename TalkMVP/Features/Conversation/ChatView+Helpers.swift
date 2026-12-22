@@ -174,13 +174,12 @@ extension ChatView {
 
     func checkDisappearingMessages() {
         guard let vm = viewModel else { return }
-        let now = Date()
-        let expired = vm.messages.filter { msg in
-            guard msg.isDisappearing, msg.disappearAfterSeconds > 0 else { return false }
-            return now >= msg.timestamp.addingTimeInterval(TimeInterval(msg.disappearAfterSeconds))
-        }
+        let expired = vm.expiredMessages()
         guard !expired.isEmpty else { return }
         let expiredIds = Set(expired.map { $0.id })
+        if let answering = replyingToMessage, expiredIds.contains(answering.id) {
+            replyingToMessage = nil
+        }
 
         if reduceMotion {
             vm.deleteExpiredMessages(expired)

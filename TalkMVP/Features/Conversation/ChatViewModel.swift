@@ -172,10 +172,11 @@ class ChatViewModel: OpenChat {
     // MARK: - Replies
 
     /// The message a reply answers, or nil for a message that isn't a reply or answers one that
-    /// has been deleted.
+    /// has been deleted or has disappeared.
     func original(answeredBy message: Message) -> Message? {
         guard let id = message.replyToMessageId else { return nil }
-        return messages.first { $0.id == id } ?? olderAnsweredMessages[id]
+        let original = messages.first { $0.id == id } ?? olderAnsweredMessages[id]
+        return original?.hasExpired() == true ? nil : original
     }
 
     /// Fetches the messages that loaded replies answer but that are further back than what is
@@ -561,12 +562,20 @@ class ChatViewModel: OpenChat {
         sendAutoResponse()
     }
 
+    /// Disappearing messages whose time is up, including older ones that are only quoted.
+    func expiredMessages(at now: Date = Date()) -> [Message] {
+        let loaded = Set(messages.map(\.id))
+        let quoted = olderAnsweredMessages.values.filter { !loaded.contains($0.id) }
+        return (messages + quoted).filter { $0.hasExpired(at: now) }
+    }
+
     /// Drops disappearing messages whose time is up, from the conversation and the store.
     /// Callers that animate the removal may already have taken them out of `messages`.
     @discardableResult
     func deleteExpiredMessages(_ expired: [Message]) -> Task<Void, Never> {
         let expiredIds = Set(expired.map(\.id))
         messages.removeAll { expiredIds.contains($0.id) }
+        olderAnsweredMessages = olderAnsweredMessages.filter { !expiredIds.contains($0.key) }
         return Task {
             do {
                 try await messageRepository.deleteMessages(expired)

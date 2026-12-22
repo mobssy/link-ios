@@ -175,6 +175,13 @@ class Message {
         disappearAfterSeconds = room.disappearingDuration
     }
 
+    /// Whether this is a disappearing message whose time is up. It is deleted soon after, and
+    /// until then nothing should show it.
+    func hasExpired(at now: Date = Date()) -> Bool {
+        guard isDisappearing, disappearAfterSeconds > 0 else { return false }
+        return now >= timestamp.addingTimeInterval(TimeInterval(disappearAfterSeconds))
+    }
+
     /// What the chat list shows when this is the newest message: the text, or for anything else
     /// what kind of message it is, in the app's language.
     var previewText: String {

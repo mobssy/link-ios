@@ -2872,6 +2872,44 @@ struct ChatViewModelTests {
         #expect(viewModel.original(answeredBy: reply) == nil, "a deleted message is no longer quoted")
     }
 
+    @Test("A disappeared message is no longer quoted, even one further back than what is loaded", arguments: [2, 60])
+    func expiredOriginalIsNotQuoted(messagesSince count: Int) async throws {
+        let context = try makeContext()
+        let room = try makeRoom(in: context)
+        let roomID = room.id.uuidString
+        let start = Date(timeIntervalSinceNow: -1_000)
+        let original = Message(text: "secret", isFromCurrentUser: false, sender: "Mina", chatRoomId: roomID)
+        original.timestamp = start
+        original.isDisappearing = true
+        original.disappearAfterSeconds = 5_000
+        context.insert(original)
+        for index in 1...count {
+            let filler = Message(text: "\(index)", isFromCurrentUser: true, chatRoomId: roomID)
+            filler.timestamp = start.addingTimeInterval(Double(index))
+            context.insert(filler)
+        }
+        let reply = Message(text: "reply", isFromCurrentUser: true, chatRoomId: roomID, replyToMessageId: original.id)
+        reply.timestamp = start.addingTimeInterval(100)
+        context.insert(reply)
+        try context.save()
+        let viewModel = makeViewModel(context, room: room)
+        // The load that opening the chat starts, so it can't finish in the middle of the deletion.
+        while viewModel.messages.isEmpty { await Task.yield() }
+        await viewModel.loadMessages()
+        #expect(viewModel.original(answeredBy: reply)?.text == "secret", "its time isn't up yet")
+        #expect(viewModel.expiredMessages().isEmpty)
+
+        original.disappearAfterSeconds = 10
+        #expect(viewModel.original(answeredBy: reply) == nil, "hidden even before it is deleted")
+        let expired = viewModel.expiredMessages()
+        #expect(expired.map(\.id) == [original.id])
+
+        await viewModel.deleteExpiredMessages(expired).value
+        #expect(viewModel.expiredMessages().isEmpty)
+        #expect(viewModel.original(answeredBy: reply) == nil)
+        #expect(try !context.fetch(FetchDescriptor<Message>()).contains { $0.text == "secret" })
+    }
+
     @Test("A row wraps when the next view doesn't fit, and never drops one that is too wide")
     func wrappingRowLines() {
         #expect(WrappingRow.lines(widths: [50, 50, 50], spacing: 10, in: 170) == [0..<3])
