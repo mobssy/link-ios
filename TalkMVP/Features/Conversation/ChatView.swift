@@ -109,7 +109,6 @@ struct ChatView: View {
     @State var locationManager = LocationManager()
 
     // MARK: - Moderation
-    @State var showingReportAlert = false
     @State var showingBlockAlert = false
     /// Who the block alert is about: in a group, the member whose message was held.
     @State var personToBlock: String?
@@ -390,9 +389,7 @@ struct ChatView: View {
             editingText: $editingText,
             editingMessage: $editingMessage,
             showingLocationPermissionAlert: $showingLocationPermissionAlert,
-            showingReportAlert: $showingReportAlert,
             showingBlockAlert: $showingBlockAlert,
-            chatRoomName: chatRoom.name,
             personToBlock: personToBlock ?? chatRoom.name,
             openURL: { url in openURL(url) },
             onEditSave: { message, newText in

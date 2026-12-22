@@ -198,9 +198,6 @@ extension ChatView {
                 deleteMessageForMe(message)
             }
             Divider()
-            Button(languageManager.string(LocalizedStringResource("Report", comment: "Reports the person a chat is with")), systemImage: "exclamationmark.bubble") {
-                showingReportAlert = true
-            }
             if isBlocked(message.sender) {
                 Button(languageManager.string(LocalizedStringResource("Unblock", comment: "Command that unblocks the other person")), systemImage: "hand.raised.slash") {
                     unblock(message.sender)

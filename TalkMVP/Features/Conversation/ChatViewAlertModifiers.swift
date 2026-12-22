@@ -61,21 +61,6 @@ struct LocationPermissionAlertModifier: ViewModifier {
     }
 }
 
-/// 신고 Alert
-struct ReportAlertModifier: ViewModifier {
-    @Environment(LanguageManager.self) private var languageManager
-    @Binding var isPresented: Bool
-    let name: String
-
-    func body(content: Content) -> some View {
-        content.alert(languageManager.string(LocalizedStringResource("Report", comment: "Reports the person a chat is with")), isPresented: $isPresented) {
-            Button(languageManager.string("OK"), role: .cancel) {}
-        } message: {
-            Text(languageManager.string("Reported \(name)"))
-        }
-    }
-}
-
 /// 차단 Alert
 struct BlockAlertModifier: ViewModifier {
     @Environment(LanguageManager.self) private var languageManager
@@ -103,10 +88,8 @@ struct CompoundAlertModifier: ViewModifier {
     @Binding var editingText: String
     @Binding var editingMessage: Message?
     @Binding var showingLocationPermissionAlert: Bool
-    @Binding var showingReportAlert: Bool
     @Binding var showingBlockAlert: Bool
 
-    let chatRoomName: String
     let personToBlock: String
     let openURL: (URL) -> Void
     let onEditSave: (Message, String) -> Void
@@ -127,10 +110,6 @@ struct CompoundAlertModifier: ViewModifier {
                         openURL(url)
                     }
                 }
-            ))
-            .modifier(ReportAlertModifier(
-                isPresented: $showingReportAlert,
-                name: chatRoomName
             ))
             .modifier(BlockAlertModifier(
                 isPresented: $showingBlockAlert,

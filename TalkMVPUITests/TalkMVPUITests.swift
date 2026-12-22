@@ -756,9 +756,6 @@ final class TalkMVPUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "강민재")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Start Chat"].waitForExistence(timeout: 5))
 
-        // Beside the list on a wide screen, whose own menu has the same name and comes first.
-        let menus = app.buttons.matching(NSPredicate(format: "label == 'More options'"))
-        menus.element(boundBy: menus.count - 1).tap()
         let share = app.buttons["Share Profile"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 5))
         share.tap()
