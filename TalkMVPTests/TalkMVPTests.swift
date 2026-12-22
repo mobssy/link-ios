@@ -1045,6 +1045,9 @@ struct AuthManagerTests {
         await manager.signUp(username: "sam", displayName: "Sam", email: "sam@example.com", password: "secret1")
         #expect(manager.currentUserID != nil && old.ownerUserId == nil)
         manager.signOut()
+        await manager.signIn(username: "sam", password: "secret1")
+        #expect(manager.currentUserID != nil && old.ownerUserId == nil, "signing in again doesn't make it older")
+        manager.signOut()
 
         await manager.signIn(username: "jordan", password: "secret1")
         #expect(old.ownerUserId == jordan)
