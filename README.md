@@ -17,9 +17,9 @@ You write in Korean, they answer in Japanese, and you both read your own languag
 
 ## iPhone Duo
 
-On a real iPhone Duo, open: the chat list stays beside the conversation, and every message is translated on the device.
+On iPhone Duo, open: the chat list stays beside the conversation, and every message is translated on the device.
 
-![A group chat in Japanese and Spanish, translated into English inside each bubble, beside the chat list on an open iPhone Duo](docs/screenshots/duo-chat.png)
+![A group chat in Japanese and Spanish, translated into English inside each bubble, with a heart under one message, beside the chat list on an open iPhone Duo](docs/screenshots/duo-chat.png)
 
 The summary and the meeting notes are written on the device too, by Apple Intelligence, from a chat in three languages.
 
